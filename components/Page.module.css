@@ -1,0 +1,43 @@
+.page {
+  width: 100%;
+  max-width: 24rem;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + clamp(2.5rem, 12vh, 8rem)) 1.5rem calc(env(safe-area-inset-bottom) + 2rem);
+}
+
+.title {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 1.875rem;
+  line-height: 1.25;
+  font-weight: 700;
+}
+
+.note {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.error {
+  color: var(--alarm);
+}
+
+.link {
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 0.25em;
+}
+
+.link:hover:enabled {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+
+.link:disabled {
+  cursor: default;
+  text-decoration: none;
+}

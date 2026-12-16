@@ -1,0 +1,51 @@
+:root {
+  color-scheme: light dark;
+  --paper: #ffffff;
+  --ink: #37352f;
+  --ink-soft: #787671;
+  --field: #f7f7f5;
+  --line: #e3e2df;
+  --pine: #1e7b5a;
+  --alarm: #c4352b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #191919;
+    --ink: #e9e8e6;
+    --ink-soft: #9b9a96;
+    --field: #232323;
+    --line: #373737;
+    --pine: #5fbf95;
+    --alarm: #f0766c;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+body {
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+:focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
+}

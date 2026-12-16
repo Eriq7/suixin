@@ -1,0 +1,66 @@
+.form {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.notice {
+  color: var(--pine);
+}
+
+.field {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+/* 字号不能小于 16px，不然 iPhone 点输入框时会放大整个页面。 */
+.input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+.input:focus-visible {
+  outline-offset: -1px;
+  background: var(--paper);
+}
+
+.code {
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.35em;
+}
+
+.submit {
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+  transition: opacity 150ms ease-out;
+}
+
+.submit:hover {
+  opacity: 0.88;
+}
+
+.submit:active,
+.submit[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+  margin-top: 0.75rem;
+}
