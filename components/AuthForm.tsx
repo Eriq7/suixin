@@ -63,7 +63,7 @@ export function AuthForm({ onSignedIn }: { onSignedIn: () => void }) {
     try {
       await action();
     } catch (failure) {
-      setError(failure instanceof auth.AuthFailure ? failure.message : "出错了，再试一次。");
+      setError(auth.failureMessage(failure));
     } finally {
       setBusy(false);
     }

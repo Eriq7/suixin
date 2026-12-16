@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { loadSession, onSignedOut, type StoredSession } from "@/lib/auth";
+import { loadSession, watchSession, type StoredSession } from "@/lib/auth";
 import { AuthForm } from "./AuthForm";
 import { Home } from "./Home";
 import { Offline } from "./Offline";
@@ -22,14 +22,16 @@ export function App() {
 
   useEffect(() => {
     void refresh();
-    return onSignedOut(() => setState({ status: "signedOut" }));
+    return watchSession((next) =>
+      setState((current) => (next.status === "signedOut" || current.status === "offline" ? next : current)),
+    );
   }, [refresh]);
 
   switch (state.status) {
     case "loading":
       return null;
     case "offline":
-      return <Offline onRetry={refresh} />;
+      return <Offline />;
     case "signedOut":
       // 重设密码时，验证码一通过就算登录了，但新密码还没存好。
       // 所以不跟着登录事件切页面，等表单自己说完成。

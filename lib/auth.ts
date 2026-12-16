@@ -1,12 +1,19 @@
 import { isAuthError, isAuthRetryableFetchError, type Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 
+// 这三个数跟 supabase/config.toml 里的 minimum_password_length、otp_length、max_frequency 是同一套，要改一起改。
+// 页面和邮件模板里写的「1 小时内有效」对应那边的 otp_expiry。
 export const MIN_PASSWORD_LENGTH = 8;
 export const CODE_LENGTH = 6;
 export const RESEND_WAIT_SECONDS = 60;
 
 /** message 是可以直接给用户看的中文。 */
-export class AuthFailure extends Error {}
+class AuthFailure extends Error {}
+
+/** 把这个文件里的函数抛出的错误变成给用户看的一句话。 */
+export function failureMessage(error: unknown): string {
+  return error instanceof AuthFailure ? error.message : "出错了，再试一次。";
+}
 
 const MESSAGES: Record<string, string> = {
   invalid_credentials: "邮箱或密码不对。",
@@ -19,9 +26,12 @@ const MESSAGES: Record<string, string> = {
 };
 
 function toFailure(error: unknown): AuthFailure {
-  if (isAuthRetryableFetchError(error)) return new AuthFailure("没连上，检查网络后再试。");
-  if (isAuthError(error)) return new AuthFailure(MESSAGES[error.code ?? ""] ?? `出错了：${error.message}`);
-  return new AuthFailure("出错了，再试一次。");
+  // supabase-js 把断网和服务器报错（比如发信失败的 500）都算成这一类，只有断网的 status 是 0。
+  if (isAuthRetryableFetchError(error))
+    return new AuthFailure(error.status === 0 ? "没连上，检查网络后再试。" : "服务器出错了，过几分钟再试。");
+  if (isAuthError(error))
+    return new AuthFailure(MESSAGES[error.code ?? ""] ?? `出错了，再试一次。（${error.code ?? error.status}）`);
+  return new AuthFailure(failureMessage(error));
 }
 
 /** 同一个邮箱 60 秒内只发一封。被这条拦下时，上一封的验证码仍然有效。 */
@@ -45,9 +55,11 @@ export async function loadSession(): Promise<StoredSession> {
   return { status: isAuthRetryableFetchError(error) ? "offline" : "signedOut" };
 }
 
-export function onSignedOut(callback: () => void): () => void {
-  const { data } = supabase.auth.onAuthStateChange((event) => {
-    if (event === "SIGNED_OUT") callback();
+/** 退出登录，或者后台重新连上、续上了登录状态时通知。 */
+export function watchSession(callback: (next: StoredSession) => void): () => void {
+  const { data } = supabase.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT") callback({ status: "signedOut" });
+    if (event === "TOKEN_REFRESHED" && session) callback({ status: "signedIn", session });
   });
   return () => data.subscription.unsubscribe();
 }
