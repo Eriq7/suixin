@@ -1,6 +1,6 @@
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
-import type { Place, Todo } from "./todoCore";
+import { changedFields, type Diff, type Place, type Todo, type TodoChange } from "./todoCore";
 
 /** 条目表在数据库里的样子。user_id 由数据库按登录账号自动填，前端不碰。 */
 interface TodoRow {
@@ -27,6 +27,15 @@ function fromRow(row: TodoRow): Todo {
   };
 }
 
+const COLUMN_OF = {
+  text: "text",
+  addedOn: "added_on",
+  position: "position",
+  place: "place",
+  priorityRank: "priority_rank",
+  doneAt: "done_at",
+} as const;
+
 function toRow(todo: Todo): TodoRow {
   return {
     id: todo.id,
@@ -43,36 +52,42 @@ function toRow(todo: Todo): TodoRow {
 export class StoreError extends Error {}
 
 // supabase-js 出错不抛异常，而是放在返回值里。断网时 Chrome 报 Failed to fetch，Safari 报 Load failed。
-function toStoreError(error: { message: string }): StoreError {
-  return /Failed to fetch|Load failed|NetworkError/i.test(error.message)
-    ? new StoreError("没连上，刚才的改动没存上。")
-    : new StoreError("没存上，再试一次。");
+function toStoreError(error: { message: string; code?: string }, action: "load" | "save"): StoreError {
+  const offline = /Failed to fetch|Load failed|NetworkError/i.test(error.message);
+  if (action === "load")
+    return new StoreError(offline ? "没连上，清单可能不是最新的。" : `清单没拉下来，过一会儿再试。（${error.code ?? "?"}）`);
+  return new StoreError(offline ? "没连上，刚才的改动没存上。" : `没存上，再试一次。（${error.code ?? "?"}）`);
 }
 
 export async function fetchTodos(): Promise<Todo[]> {
   const { data, error } = await supabase.from("todos").select(COLUMNS);
-  if (error) throw toStoreError(error);
+  if (error) throw toStoreError(error, "load");
   return (data as TodoRow[]).map(fromRow);
 }
 
-/** 把一次操作前后的差别写进数据库：新的和改过的写入，没了的删掉。 */
-export async function saveChanges(before: Todo[], after: Todo[]): Promise<void> {
-  const old = new Map(before.map((todo) => [todo.id, JSON.stringify(toRow(todo))]));
-  const changed = after.map(toRow).filter((row) => old.get(row.id) !== JSON.stringify(row));
-  const kept = new Set(after.map((todo) => todo.id));
-  const removed = before.filter((todo) => !kept.has(todo.id)).map((todo) => todo.id);
-
-  if (changed.length) {
-    const { error } = await supabase.from("todos").upsert(changed);
-    if (error) throw toStoreError(error);
+/**
+ * 把一次操作的差别写进数据库。改过的条目只写改动的那几列，
+ * 免得这台设备上过时的其他列，盖掉别的设备刚做的改动。
+ */
+export async function saveChanges(changes: Diff): Promise<void> {
+  if (changes.added.length) {
+    const { error } = await supabase.from("todos").insert(changes.added.map(toRow));
+    if (error) throw toStoreError(error, "save");
   }
-  if (removed.length) {
-    const { error } = await supabase.from("todos").delete().in("id", removed);
-    if (error) throw toStoreError(error);
+  for (const { before, after } of changes.updated) {
+    const row = toRow(after);
+    const columns = Object.fromEntries(changedFields(before, after).map((field) => [COLUMN_OF[field], row[COLUMN_OF[field]]]));
+    const { error } = await supabase.from("todos").update(columns).eq("id", after.id);
+    if (error) throw toStoreError(error, "save");
+  }
+  if (changes.removed.length) {
+    const { error } = await supabase
+      .from("todos")
+      .delete()
+      .in("id", changes.removed.map((todo) => todo.id));
+    if (error) throw toStoreError(error, "save");
   }
 }
-
-export type TodoChange = { type: "upsert"; todo: Todo } | { type: "remove"; id: string };
 
 /**
  * 订阅这个账号的条目变化（数据库的 RLS 保证只推自己的）。

@@ -24,9 +24,20 @@ export type Operation =
 
 export type Age = { kind: "days"; days: number; stale: boolean } | { kind: "pending" };
 
-export interface Row {
+/** 清单页上的一行：条目加上它放了多久。 */
+export interface ListRow {
   todo: Todo;
   age: Age;
+}
+
+/** 别的设备（或自己）写进数据库后，实时推过来的一条改动。 */
+export type TodoChange = { type: "upsert"; todo: Todo } | { type: "remove"; id: string };
+
+/** 一次操作前后的差别：新加的、改过的（带改之前的样子）、没了的。 */
+export interface Diff {
+  added: Todo[];
+  updated: { before: Todo; after: Todo }[];
+  removed: Todo[];
 }
 
 /** 满这么多天算「放太久」，固定不能调。 */
@@ -65,6 +76,42 @@ export function apply(todos: Todo[], operation: Operation, today: string): Todo[
   }
 }
 
+/** 把一条实时推来的改动合进列表。同一条重复推来也没关系。 */
+export function applyChange(todos: Todo[], change: TodoChange): Todo[] {
+  const id = change.type === "upsert" ? change.todo.id : change.id;
+  const others = todos.filter((todo) => todo.id !== id);
+  return change.type === "upsert" ? [...others, change.todo] : others;
+}
+
+const FIELDS = ["text", "addedOn", "position", "place", "priorityRank", "doneAt"] as const;
+
+/** 这条从 before 到 after 改了哪些字段。 */
+export function changedFields(before: Todo, after: Todo): (typeof FIELDS)[number][] {
+  return FIELDS.filter((field) => before[field] !== after[field]);
+}
+
+export function diff(before: Todo[], after: Todo[]): Diff {
+  const old = new Map(before.map((todo) => [todo.id, todo]));
+  const kept = new Set(after.map((todo) => todo.id));
+  const result: Diff = { added: [], updated: [], removed: before.filter((todo) => !kept.has(todo.id)) };
+  for (const todo of after) {
+    const original = old.get(todo.id);
+    if (!original) result.added.push(todo);
+    else if (changedFields(original, todo).length) result.updated.push({ before: original, after: todo });
+  }
+  return result;
+}
+
+/** 没存上时，把这次的改动撤掉；别的设备同时推来的改动不动。 */
+export function revert(todos: Todo[], changes: Diff): Todo[] {
+  const undone = new Set([...changes.added, ...changes.updated.map((u) => u.after), ...changes.removed].map((t) => t.id));
+  return [
+    ...todos.filter((todo) => !undone.has(todo.id)),
+    ...changes.updated.map((u) => u.before),
+    ...changes.removed,
+  ];
+}
+
 function dayNumber(date: string): number {
   const [y, m, d] = date.split("-").map(Number);
   return Date.UTC(y, m - 1, d) / 86_400_000;
@@ -77,9 +124,10 @@ export function ageOf(todo: Todo, today: string): Age {
 }
 
 /** 清单页：只列在清单里的，按先后排，新的在下面。 */
-export function listView(todos: Todo[], today: string): Row[] {
+export function listView(todos: Todo[], today: string): ListRow[] {
   return todos
     .filter((t) => t.place === "list")
+    // 两台设备同时新增会算出同一个 position，按 id 排，保证两边顺序一样。
     .sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((todo) => ({ todo, age: ageOf(todo, today) }));
 }

@@ -1,8 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { failureMessage, signOut } from "@/lib/auth";
-import { listView, localDate, type Age, type Row } from "@/lib/todoCore";
+import { listView, localDate, type Age, type ListRow } from "@/lib/todoCore";
 import page from "./Page.module.css";
 import styles from "./List.module.css";
 import { useTodos } from "./useTodos";
@@ -34,7 +34,7 @@ function AgeLabel({ age }: { age: Age }) {
   );
 }
 
-function TodoItem({ row, onEdit }: { row: Row; onEdit: (id: string, text: string) => void }) {
+function TodoItem({ row, onEdit }: { row: ListRow; onEdit: (id: string, text: string) => void }) {
   // null 表示没在改；在改的时候不让别的设备推来的内容打断输入。
   const [draft, setDraft] = useState<string | null>(null);
   const cancelled = useRef(false);
@@ -76,15 +76,17 @@ function TodoItem({ row, onEdit }: { row: Row; onEdit: (id: string, text: string
   );
 }
 
-function NewTodo({ onAdd }: { onAdd: (text: string) => void }) {
+function NewTodo({ onAdd }: { onAdd: (text: string) => Promise<boolean> }) {
   const [text, setText] = useState("");
 
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+  async function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (!isSubmitKey(event)) return;
     event.preventDefault();
     if (!text.trim()) return;
-    onAdd(text);
+    const typed = text;
     setText("");
+    // 没存上就把字放回去，除非已经接着打了下一条。
+    if (!(await onAdd(typed))) setText((now) => now || typed);
   }
 
   return (
@@ -101,10 +103,21 @@ function NewTodo({ onAdd }: { onAdd: (text: string) => void }) {
   );
 }
 
+/** 本地日期；页面一直开着过了午夜，天数也跟着变。 */
+function useToday(): string {
+  const [today, setToday] = useState(() => localDate(new Date()));
+  useEffect(() => {
+    const timer = setInterval(() => setToday(localDate(new Date())), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return today;
+}
+
 export function Home({ email }: { email: string }) {
   const { todos, disconnected, error, run } = useTodos();
   const [signOutError, setSignOutError] = useState("");
-  const rows = todos && listView(todos, localDate(new Date()));
+  const today = useToday();
+  const rows = todos && listView(todos, today);
 
   async function leave() {
     try {
@@ -116,17 +129,18 @@ export function Home({ email }: { email: string }) {
 
   return (
     <>
-      {/* 浮在顶部，不把清单往下挤，免得正要点的那一行跑掉。 */}
+      {/* 浮在顶部，不把清单往下挤，免得正要点的那一行跑掉；同时只显示一条，免得叠高了挡住第一行。 */}
       <div className={styles.notices}>
-        {disconnected && (
-          <p className={styles.banner} role="status">
-            没连上，连上网络后会自动同步。
-          </p>
-        )}
-        {error && (
+        {error ? (
           <p className={`${styles.banner} ${styles.error}`} role="alert">
             {error}
           </p>
+        ) : (
+          disconnected && (
+            <p className={styles.banner} role="status">
+              没连上，现在改不了。
+            </p>
+          )
         )}
       </div>
       <main className={styles.page}>
@@ -136,7 +150,7 @@ export function Home({ email }: { email: string }) {
             {rows.map((row) => (
               <TodoItem key={row.todo.id} row={row} onEdit={(id, text) => void run({ type: "editText", id, text })} />
             ))}
-            <NewTodo onAdd={(text) => void run({ type: "add", id: crypto.randomUUID(), text })} />
+            <NewTodo onAdd={(text) => run({ type: "add", id: crypto.randomUUID(), text })} />
           </ul>
         )}
         <footer className={styles.footer}>

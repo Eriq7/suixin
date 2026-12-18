@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { apply, listView, localDate, TodoError, type Todo } from "./todoCore";
+import { apply, applyChange, diff, listView, localDate, revert, TodoError, type Todo } from "./todoCore";
 
 const TODAY = "2026-12-18";
 
@@ -98,5 +98,41 @@ describe("本地日期", () => {
   test("用本地时区的年月日", () => {
     expect(localDate(new Date(2026, 11, 18, 23, 30))).toBe("2026-12-18");
     expect(localDate(new Date(2026, 0, 5, 0, 1))).toBe("2026-01-05");
+  });
+});
+
+describe("别的设备推来的改动", () => {
+  test("新条目加进来，已有的条目整条换成新的，删掉的去掉", () => {
+    const before = [todo({ id: "a", text: "买菜" }), todo({ id: "b", text: "跑步", position: 2 })];
+    let after = applyChange(before, { type: "upsert", todo: todo({ id: "c", text: "读书", position: 3 }) });
+    after = applyChange(after, { type: "upsert", todo: todo({ id: "a", text: "买水果" }) });
+    after = applyChange(after, { type: "remove", id: "b" });
+    expect(listView(after, TODAY).map((row) => row.todo.text)).toEqual(["买水果", "读书"]);
+  });
+});
+
+describe("一次操作改了什么", () => {
+  test("新增算 added，改文字算 updated，没动的不算", () => {
+    const before = [todo({ id: "a", text: "买菜" }), todo({ id: "b", text: "跑步", position: 2 })];
+    const edited = apply(before, { type: "editText", id: "a", text: "买水果" }, TODAY);
+    const after = apply(edited, { type: "add", id: "c", text: "读书" }, TODAY);
+    const changes = diff(before, after);
+    expect(changes.added.map((t) => t.text)).toEqual(["读书"]);
+    expect(changes.updated.map(({ before, after }) => [before.text, after.text])).toEqual([["买菜", "买水果"]]);
+    expect(changes.removed).toEqual([]);
+  });
+
+  test("内容一样的新对象不算改动", () => {
+    expect(diff([todo({ id: "a" })], [todo({ id: "a" })])).toEqual({ added: [], updated: [], removed: [] });
+  });
+});
+
+describe("没存上时撤回", () => {
+  test("撤掉新增和改字，同时保留别的设备刚推来的改动", () => {
+    const before = [todo({ id: "a", text: "买菜" })];
+    const after = apply(apply(before, { type: "add", id: "c", text: "读书" }, TODAY), { type: "editText", id: "a", text: "买水果" }, TODAY);
+    const meanwhile = applyChange(after, { type: "upsert", todo: todo({ id: "x", text: "手机上加的", position: 9 }) });
+    const restored = revert(meanwhile, diff(before, after));
+    expect(listView(restored, TODAY).map((row) => row.todo.text)).toEqual(["买菜", "手机上加的"]);
   });
 });
