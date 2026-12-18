@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { failureMessage, signOut } from "@/lib/auth";
-import { listView, localDate, type Age, type ListRow } from "@/lib/todoCore";
+import { backlogView, listView, localDate, type Age, type BacklogRow, type Diff, type ListRow } from "@/lib/todoCore";
 import page from "./Page.module.css";
 import styles from "./List.module.css";
 import { useTodos } from "./useTodos";
@@ -34,7 +34,68 @@ function AgeLabel({ age }: { age: Age }) {
   );
 }
 
-function TodoItem({ row, onEdit }: { row: ListRow; onEdit: (id: string, text: string) => void }) {
+/** 每条右边的「⋯」菜单。 */
+function ItemMenu({ onRemove }: { onRemove: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const clickAway = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", clickAway);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", clickAway);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  return (
+    <div className={styles.menuAnchor} ref={ref}>
+      <button
+        className={styles.more}
+        aria-label="更多操作"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((now) => !now)}
+      >
+        ⋯
+      </button>
+      {open && (
+        <div className={styles.menu} role="menu">
+          <button
+            className={`${styles.menuItem} ${styles.danger}`}
+            role="menuitem"
+            autoFocus
+            onClick={() => {
+              setOpen(false);
+              onRemove();
+            }}
+          >
+            删除
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TodoItem({
+  row,
+  onEdit,
+  onComplete,
+  onRemove,
+}: {
+  row: ListRow;
+  onEdit: (id: string, text: string) => void;
+  onComplete: (id: string) => void;
+  onRemove: (id: string) => void;
+}) {
   // null 表示没在改；在改的时候不让别的设备推来的内容打断输入。
   const [draft, setDraft] = useState<string | null>(null);
   const cancelled = useRef(false);
@@ -61,6 +122,9 @@ function TodoItem({ row, onEdit }: { row: ListRow; onEdit: (id: string, text: st
 
   return (
     <li className={styles.item}>
+      <label className={styles.check}>
+        <input type="checkbox" checked={false} aria-label={`勾掉「${row.todo.text}」`} onChange={() => onComplete(row.todo.id)} />
+      </label>
       <GrowingText
         className={styles.text}
         aria-label="条目内容"
@@ -72,6 +136,7 @@ function TodoItem({ row, onEdit }: { row: ListRow; onEdit: (id: string, text: st
         onKeyDown={onKeyDown}
       />
       <AgeLabel age={row.age} />
+      <ItemMenu onRemove={() => onRemove(row.todo.id)} />
     </li>
   );
 }
@@ -103,6 +168,51 @@ function NewTodo({ onAdd }: { onAdd: (text: string) => Promise<boolean> }) {
   );
 }
 
+/** 完成时间：今年的不写年份。 */
+function formatDoneAt(doneAt: string, today: string): string {
+  const date = new Date(doneAt);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const year = String(date.getFullYear()) === today.slice(0, 4) ? "" : `${date.getFullYear()}年`;
+  return `${year}${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function BacklogItem({ row, today, onRestore }: { row: BacklogRow; today: string; onRestore: (id: string) => void }) {
+  const taken = row.daysTaken === null ? "" : row.daysTaken === 0 ? " · 当天做完" : ` · 用了 ${row.daysTaken} 天`;
+  return (
+    <li className={styles.item}>
+      <div className={styles.done}>
+        <p className={styles.doneText}>{row.todo.text}</p>
+        <p className={styles.meta}>
+          {row.todo.doneAt && formatDoneAt(row.todo.doneAt, today)}
+          {taken}
+        </p>
+      </div>
+      <button className={styles.action} onClick={() => onRestore(row.todo.id)}>
+        撤回清单
+      </button>
+    </li>
+  );
+}
+
+/** 勾掉或删除后，屏幕下方弹几秒「撤销」。 */
+const UNDO_MS = 5000;
+
+interface Undoable {
+  message: string;
+  changes: Diff;
+}
+
+function UndoToast({ undoable, onUndo }: { undoable: Undoable; onUndo: () => void }) {
+  return (
+    <div className={styles.toast} role="status">
+      <span className={styles.toastText}>{undoable.message}</span>
+      <button className={styles.undo} onClick={onUndo}>
+        撤销
+      </button>
+    </div>
+  );
+}
+
 /** 本地日期；页面一直开着过了午夜，天数也跟着变。 */
 function useToday(): string {
   const [today, setToday] = useState(() => localDate(new Date()));
@@ -114,10 +224,19 @@ function useToday(): string {
 }
 
 export function Home({ email }: { email: string }) {
-  const { todos, disconnected, error, run } = useTodos();
+  const { todos, disconnected, error, run, undo } = useTodos();
   const [signOutError, setSignOutError] = useState("");
+  // 三页顶部切换在「优先页」那张做，这里先用一个简单入口。
+  const [view, setView] = useState<"list" | "backlog">("list");
+  const [undoable, setUndoable] = useState<Undoable | null>(null);
   const today = useToday();
-  const rows = todos && listView(todos, today);
+
+  // 每弹一次新的就重新计时；只跟着 undoable 变，别的重绘不打断计时。
+  useEffect(() => {
+    if (!undoable) return;
+    const timer = setTimeout(() => setUndoable(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [undoable]);
 
   async function leave() {
     try {
@@ -125,6 +244,30 @@ export function Home({ email }: { email: string }) {
     } catch (failure) {
       setSignOutError(failureMessage(failure));
     }
+  }
+
+  /** 存上了才弹「撤销」，免得撤销比原来的操作先写进数据库。 */
+  async function runUndoable(message: string, changes: Promise<Diff | null>) {
+    const saved = await changes;
+    if (saved) setUndoable({ message, changes: saved });
+  }
+
+  function textOf(id: string): string {
+    return todos?.find((todo) => todo.id === id)?.text ?? "";
+  }
+
+  function complete(id: string) {
+    void runUndoable(`已勾掉「${textOf(id)}」`, run({ type: "complete", id, doneAt: new Date().toISOString() }));
+  }
+
+  function remove(id: string) {
+    void runUndoable(`已删除「${textOf(id)}」`, run({ type: "remove", id }));
+  }
+
+  function undoLast() {
+    if (!undoable) return;
+    setUndoable(null);
+    void undo(undoable.changes);
   }
 
   return (
@@ -144,15 +287,29 @@ export function Home({ email }: { email: string }) {
         )}
       </div>
       <main className={styles.page}>
-        <h1 className={styles.title}>清单</h1>
-        {rows && (
-          <ul className={styles.list}>
-            {rows.map((row) => (
-              <TodoItem key={row.todo.id} row={row} onEdit={(id, text) => void run({ type: "editText", id, text })} />
-            ))}
-            <NewTodo onAdd={(text) => run({ type: "add", id: crypto.randomUUID(), text })} />
-          </ul>
-        )}
+        <header className={styles.header}>
+          <h1 className={styles.title}>{view === "list" ? "清单" : "Backlog"}</h1>
+          <button className={page.link} onClick={() => setView(view === "list" ? "backlog" : "list")}>
+            {view === "list" ? "Backlog" : "回到清单"}
+          </button>
+        </header>
+        {todos &&
+          (view === "list" ? (
+            <ul className={styles.list}>
+              {listView(todos, today).map((row) => (
+                <TodoItem
+                  key={row.todo.id}
+                  row={row}
+                  onEdit={(id, text) => void run({ type: "editText", id, text })}
+                  onComplete={complete}
+                  onRemove={remove}
+                />
+              ))}
+              <NewTodo onAdd={async (text) => Boolean(await run({ type: "add", id: crypto.randomUUID(), text }))} />
+            </ul>
+          ) : (
+            <BacklogList rows={backlogView(todos)} today={today} onRestore={(id) => void run({ type: "restore", id })} />
+          ))}
         <footer className={styles.footer}>
           <span>{email}</span>
           <button className={page.link} onClick={leave}>
@@ -165,6 +322,18 @@ export function Home({ email }: { email: string }) {
           )}
         </footer>
       </main>
+      {undoable && <UndoToast undoable={undoable} onUndo={undoLast} />}
     </>
+  );
+}
+
+function BacklogList({ rows, today, onRestore }: { rows: BacklogRow[]; today: string; onRestore: (id: string) => void }) {
+  if (!rows.length) return <p className={styles.empty}>勾掉的条目会出现在这里。</p>;
+  return (
+    <ul className={styles.list}>
+      {rows.map((row) => (
+        <BacklogItem key={row.todo.id} row={row} today={today} onRestore={onRestore} />
+      ))}
+    </ul>
   );
 }

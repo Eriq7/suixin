@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apply, applyChange, diff, localDate, revert, TodoError, type Operation, type Todo } from "@/lib/todoCore";
+import { apply, applyChange, diff, localDate, revert, TodoError, type Diff, type Operation, type Todo } from "@/lib/todoCore";
 import { fetchTodos, saveChanges, StoreError, watchTodos } from "@/lib/todoStore";
 
 function messageOf(error: unknown): string {
@@ -71,16 +71,16 @@ export function useTodos() {
     };
   }, [reload, replace]);
 
-  /** 先改本地再写进数据库；没存上就撤回，返回 false。 */
-  const run = useCallback(
-    async (operation: Operation): Promise<boolean> => {
+  /** 先改本地再写进数据库；没存上就撤回。存上了返回这次的改动（撤销时要用），没存上返回 null。 */
+  const commit = useCallback(
+    async (change: (todos: Todo[]) => Todo[]): Promise<Diff | null> => {
       const before = latest.current;
       let after: Todo[];
       try {
-        after = apply(before, operation, localDate(new Date()));
+        after = change(before);
       } catch (failure) {
         setError(messageOf(failure));
-        return false;
+        return null;
       }
       const changes = diff(before, after);
       generation.current += 1;
@@ -88,15 +88,23 @@ export function useTodos() {
       try {
         await saveChanges(changes);
         setError("");
-        return true;
+        return changes;
       } catch (failure) {
         replace(revert(latest.current, changes));
         setError(messageOf(failure));
-        return false;
+        return null;
       }
     },
     [replace],
   );
 
-  return { todos, disconnected: !online || !connected, error, run };
+  const run = useCallback(
+    (operation: Operation) => commit((todos) => apply(todos, operation, localDate(new Date()))),
+    [commit],
+  );
+
+  /** 撤销一次已经存上的操作。 */
+  const undo = useCallback((changes: Diff) => commit((todos) => revert(todos, changes)), [commit]);
+
+  return { todos, disconnected: !online || !connected, error, run, undo };
 }

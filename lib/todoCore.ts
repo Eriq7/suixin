@@ -20,7 +20,12 @@ export interface Todo {
 
 export type Operation =
   | { type: "add"; id: string; text: string }
-  | { type: "editText"; id: string; text: string };
+  | { type: "editText"; id: string; text: string }
+  /** doneAt 是完成那一刻的时间戳（ISO），由调用方给。 */
+  | { type: "complete"; id: string; doneAt: string }
+  | { type: "restore"; id: string }
+  /** 彻底删掉，不进 Backlog。 */
+  | { type: "remove"; id: string };
 
 export type Age = { kind: "days"; days: number; stale: boolean } | { kind: "pending" };
 
@@ -28,6 +33,12 @@ export type Age = { kind: "days"; days: number; stale: boolean } | { kind: "pend
 export interface ListRow {
   todo: Todo;
   age: Age;
+}
+
+/** Backlog 里的一行：条目加上从加入到完成用了几天；加入日期「待定」时是 null。 */
+export interface BacklogRow {
+  todo: Todo;
+  daysTaken: number | null;
 }
 
 /** 别的设备（或自己）写进数据库后，实时推过来的一条改动。 */
@@ -52,6 +63,13 @@ function cleanText(text: string): string {
   return cleaned;
 }
 
+/** 找到要操作的那一条；找不到说明别的设备已经删了。 */
+function find(todos: Todo[], id: string): Todo {
+  const found = todos.find((t) => t.id === id);
+  if (!found) throw new TodoError("这一条已经不在了。");
+  return found;
+}
+
 /** 对条目列表做一个操作，返回新的列表；不合规则时抛 TodoError。 */
 export function apply(todos: Todo[], operation: Operation, today: string): Todo[] {
   switch (operation.type) {
@@ -69,9 +87,24 @@ export function apply(todos: Todo[], operation: Operation, today: string): Todo[
       return [...todos, added];
     }
     case "editText": {
-      if (!todos.some((t) => t.id === operation.id)) throw new TodoError("这一条已经不在了。");
+      find(todos, operation.id);
       const text = cleanText(operation.text);
       return todos.map((t) => (t.id === operation.id ? { ...t, text } : t));
+    }
+    case "complete": {
+      if (find(todos, operation.id).place === "done") throw new TodoError("这一条已经勾掉了。");
+      return todos.map((t) =>
+        t.id === operation.id ? { ...t, place: "done", priorityRank: null, doneAt: operation.doneAt } : t,
+      );
+    }
+    case "restore": {
+      // 回到清单原来的位置，加入日期不动，所以天数接着算。
+      if (find(todos, operation.id).place !== "done") throw new TodoError("这一条不在 Backlog 里了。");
+      return todos.map((t) => (t.id === operation.id ? { ...t, place: "list", doneAt: null } : t));
+    }
+    case "remove": {
+      find(todos, operation.id);
+      return todos.filter((t) => t.id !== operation.id);
     }
   }
 }
@@ -102,13 +135,25 @@ export function diff(before: Todo[], after: Todo[]): Diff {
   return result;
 }
 
-/** 没存上时，把这次的改动撤掉；别的设备同时推来的改动不动。 */
+/**
+ * 把一次操作撤掉：新加的去掉，删掉的放回来，改过的只把这次改的字段改回去。
+ * 别的设备同时推来的改动不动，这期间被别的设备删掉的条目也不复活。
+ * 用在两处：没存上时撤回本地的改动，和用户点「撤销」。
+ */
 export function revert(todos: Todo[], changes: Diff): Todo[] {
-  const undone = new Set([...changes.added, ...changes.updated.map((u) => u.after), ...changes.removed].map((t) => t.id));
+  const added = new Set(changes.added.map((todo) => todo.id));
+  const updated = new Map(changes.updated.map((change) => [change.after.id, change]));
+  const present = new Set(todos.map((todo) => todo.id));
   return [
-    ...todos.filter((todo) => !undone.has(todo.id)),
-    ...changes.updated.map((u) => u.before),
-    ...changes.removed,
+    ...todos
+      .filter((todo) => !added.has(todo.id))
+      .map((todo) => {
+        const change = updated.get(todo.id);
+        if (!change) return todo;
+        const fields = changedFields(change.before, change.after);
+        return { ...todo, ...Object.fromEntries(fields.map((field) => [field, change.before[field]])) };
+      }),
+    ...changes.removed.filter((todo) => !present.has(todo.id)),
   ];
 }
 
@@ -130,6 +175,19 @@ export function listView(todos: Todo[], today: string): ListRow[] {
     // 两台设备同时新增会算出同一个 position，按 id 排，保证两边顺序一样。
     .sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((todo) => ({ todo, age: ageOf(todo, today) }));
+}
+
+function daysTaken(todo: Todo): number | null {
+  if (todo.addedOn === null || todo.doneAt === null) return null;
+  return Math.max(0, dayNumber(localDate(new Date(todo.doneAt))) - dayNumber(todo.addedOn));
+}
+
+/** Backlog：只列做完的，按完成时间倒序，新的在上面。 */
+export function backlogView(todos: Todo[]): BacklogRow[] {
+  return todos
+    .filter((t) => t.place === "done")
+    .sort((a, b) => Date.parse(b.doneAt ?? "") - Date.parse(a.doneAt ?? ""))
+    .map((todo) => ({ todo, daysTaken: daysTaken(todo) }));
 }
 
 /** 这台设备本地时区的今天。 */

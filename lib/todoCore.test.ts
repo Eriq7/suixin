@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { apply, applyChange, diff, listView, localDate, revert, TodoError, type Todo } from "./todoCore";
+import { apply, applyChange, backlogView, diff, listView, localDate, revert, TodoError, type Todo } from "./todoCore";
 
 const TODAY = "2026-12-18";
 
@@ -134,5 +134,138 @@ describe("没存上时撤回", () => {
     const meanwhile = applyChange(after, { type: "upsert", todo: todo({ id: "x", text: "手机上加的", position: 9 }) });
     const restored = revert(meanwhile, diff(before, after));
     expect(listView(restored, TODAY).map((row) => row.todo.text)).toEqual(["买菜", "手机上加的"]);
+  });
+});
+
+/** 本地时区某天某时的时间戳，测试在哪个时区跑都一样。 */
+function at(year: number, month: number, day: number, hour = 12): string {
+  return new Date(year, month - 1, day, hour).toISOString();
+}
+
+describe("勾完成", () => {
+  test("勾掉后离开清单，进 Backlog，记下完成时间", () => {
+    const before = [todo({ id: "a", text: "买菜" }), todo({ id: "b", text: "跑步", position: 2 })];
+    const after = apply(before, { type: "complete", id: "a", doneAt: at(2026, 12, 18, 14) }, TODAY);
+    expect(listView(after, TODAY).map((row) => row.todo.text)).toEqual(["跑步"]);
+    expect(backlogView(after).map((row) => [row.todo.text, row.todo.doneAt])).toEqual([["买菜", at(2026, 12, 18, 14)]]);
+  });
+
+  test("在优先页勾掉，空出优先的位置", () => {
+    const before = [todo({ id: "a", place: "priority", priorityRank: 1 })];
+    const [done] = apply(before, { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY);
+    expect([done.place, done.priorityRank]).toEqual(["done", null]);
+  });
+
+  test("不存在的条目被拒绝", () => {
+    expect(() => apply([todo({ id: "a" })], { type: "complete", id: "x", doneAt: at(2026, 12, 18) }, TODAY)).toThrow(TodoError);
+  });
+
+  test("已经勾掉的再勾被拒绝，完成时间不变", () => {
+    const before = [todo({ id: "a", place: "done", doneAt: at(2026, 12, 17) })];
+    expect(() => apply(before, { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY)).toThrow(TodoError);
+  });
+});
+
+describe("Backlog 视图", () => {
+  test("按完成时间倒序，新的在上面；只列做完的", () => {
+    const rows = backlogView([
+      todo({ id: "a", text: "昨天做完", place: "done", doneAt: at(2026, 12, 17, 9) }),
+      todo({ id: "b", text: "还没做", position: 2 }),
+      todo({ id: "c", text: "今天下午做完", place: "done", doneAt: at(2026, 12, 18, 15) }),
+      todo({ id: "d", text: "今天上午做完", place: "done", doneAt: at(2026, 12, 18, 9) }),
+    ]);
+    expect(rows.map((row) => row.todo.text)).toEqual(["今天下午做完", "今天上午做完", "昨天做完"]);
+  });
+
+  test("数据库推来的时间戳格式不一样，也按真实先后排", () => {
+    const rows = backlogView([
+      todo({ id: "a", text: "早", place: "done", doneAt: "2026-12-18T09:00:00+00:00" }),
+      todo({ id: "b", text: "晚", place: "done", doneAt: "2026-12-18T09:30:00.5Z" }),
+    ]);
+    expect(rows.map((row) => row.todo.text)).toEqual(["晚", "早"]);
+  });
+
+  test("用了几天：从加入日期到完成那天的本地日期", () => {
+    const rows = backlogView([
+      todo({ id: "a", addedOn: "2026-11-30", place: "done", doneAt: at(2026, 12, 18, 23) }),
+      todo({ id: "b", addedOn: "2026-12-18", place: "done", doneAt: at(2026, 12, 18, 0) }),
+    ]);
+    expect(rows.map((row) => row.daysTaken)).toEqual([18, 0]);
+  });
+
+  test("加入日期待定的，不算用了几天", () => {
+    expect(backlogView([todo({ id: "a", addedOn: null, place: "done", doneAt: at(2026, 12, 18) })])[0].daysTaken).toBeNull();
+  });
+});
+
+describe("从 Backlog 撤回", () => {
+  test("回到清单原来的位置，加入日期不变，天数接着算", () => {
+    const before = [
+      todo({ id: "a", text: "买菜", position: 1 }),
+      todo({ id: "b", text: "跑步", position: 2, addedOn: "2026-12-01", place: "done", doneAt: at(2026, 12, 10) }),
+      todo({ id: "c", text: "读书", position: 3 }),
+    ];
+    const after = apply(before, { type: "restore", id: "b" }, TODAY);
+    expect(listView(after, TODAY).map((row) => [row.todo.text, row.age])).toEqual([
+      ["买菜", { kind: "days", days: 0, stale: false }],
+      ["跑步", { kind: "days", days: 17, stale: false }],
+      ["读书", { kind: "days", days: 0, stale: false }],
+    ]);
+    expect(backlogView(after)).toEqual([]);
+  });
+
+  test("撤回后清掉完成时间", () => {
+    const before = [todo({ id: "a", place: "done", doneAt: at(2026, 12, 10) })];
+    expect(apply(before, { type: "restore", id: "a" }, TODAY)[0].doneAt).toBeNull();
+  });
+
+  test("不在 Backlog 里的条目被拒绝", () => {
+    expect(() => apply([todo({ id: "a" })], { type: "restore", id: "a" }, TODAY)).toThrow(TodoError);
+    expect(() => apply([], { type: "restore", id: "x" }, TODAY)).toThrow(TodoError);
+  });
+});
+
+describe("删除", () => {
+  test("彻底删掉，不出现在清单，也不进 Backlog", () => {
+    const before = [todo({ id: "a", text: "买菜" }), todo({ id: "b", text: "跑步", position: 2 })];
+    const after = apply(before, { type: "remove", id: "a" }, TODAY);
+    expect(listView(after, TODAY).map((row) => row.todo.text)).toEqual(["跑步"]);
+    expect(backlogView(after)).toEqual([]);
+    expect(diff(before, after).removed.map((t) => t.text)).toEqual(["买菜"]);
+  });
+
+  test("不存在的条目被拒绝", () => {
+    expect(() => apply([todo({ id: "a" })], { type: "remove", id: "x" }, TODAY)).toThrow(TodoError);
+  });
+});
+
+describe("撤销", () => {
+  test("撤销勾完成：回到清单原来的位置；这几秒里别的设备改的字保留", () => {
+    const before = [todo({ id: "a", text: "买菜", position: 1 }), todo({ id: "b", text: "跑步", position: 2 })];
+    const completed = apply(before, { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY);
+    const meanwhile = applyChange(completed, {
+      type: "upsert",
+      todo: todo({ id: "a", text: "买水果", position: 1, place: "done", doneAt: "2026-12-18T17:00:00+00:00" }),
+    });
+    const undone = revert(meanwhile, diff(before, completed));
+    expect(listView(undone, TODAY).map((row) => row.todo.text)).toEqual(["买水果", "跑步"]);
+    expect(backlogView(undone)).toEqual([]);
+  });
+
+  test("撤销删除：原样回来，加入日期和位置都不变", () => {
+    const before = [todo({ id: "a", text: "买菜", addedOn: "2026-12-01", position: 1 }), todo({ id: "b", text: "跑步", position: 2 })];
+    const removed = apply(before, { type: "remove", id: "a" }, TODAY);
+    const undone = revert(removed, diff(before, removed));
+    expect(listView(undone, TODAY).map((row) => [row.todo.text, row.age])).toEqual([
+      ["买菜", { kind: "days", days: 17, stale: false }],
+      ["跑步", { kind: "days", days: 0, stale: false }],
+    ]);
+  });
+
+  test("这几秒里别的设备把它删了，撤销不把它变回来", () => {
+    const before = [todo({ id: "a", text: "买菜" })];
+    const completed = apply(before, { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY);
+    const meanwhile = applyChange(completed, { type: "remove", id: "a" });
+    expect(revert(meanwhile, diff(before, completed))).toEqual([]);
   });
 });
