@@ -73,11 +73,11 @@ export function useTodos() {
 
   /** 先改本地再写进数据库；没存上就撤回。存上了返回这次的改动（撤销时要用），没存上返回 null。 */
   const commit = useCallback(
-    async (change: (todos: Todo[]) => Todo[]): Promise<Diff | null> => {
+    async (transform: (todos: Todo[]) => Todo[]): Promise<Diff | null> => {
       const before = latest.current;
       let after: Todo[];
       try {
-        after = change(before);
+        after = transform(before);
       } catch (failure) {
         setError(messageOf(failure));
         return null;

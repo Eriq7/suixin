@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { failureMessage, signOut } from "@/lib/auth";
-import { backlogView, listView, localDate, type Age, type BacklogRow, type Diff, type ListRow } from "@/lib/todoCore";
+import { backlogView, doneAtLabel, listView, localDate, type Age, type BacklogRow, type Diff, type ListRow } from "@/lib/todoCore";
 import page from "./Page.module.css";
 import styles from "./List.module.css";
 import { useTodos } from "./useTodos";
@@ -168,14 +168,6 @@ function NewTodo({ onAdd }: { onAdd: (text: string) => Promise<boolean> }) {
   );
 }
 
-/** 完成时间：今年的不写年份。 */
-function formatDoneAt(doneAt: string, today: string): string {
-  const date = new Date(doneAt);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const year = String(date.getFullYear()) === today.slice(0, 4) ? "" : `${date.getFullYear()}年`;
-  return `${year}${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 function BacklogItem({ row, today, onRestore }: { row: BacklogRow; today: string; onRestore: (id: string) => void }) {
   const taken = row.daysTaken === null ? "" : row.daysTaken === 0 ? " · 当天做完" : ` · 用了 ${row.daysTaken} 天`;
   return (
@@ -183,7 +175,7 @@ function BacklogItem({ row, today, onRestore }: { row: BacklogRow; today: string
       <div className={styles.done}>
         <p className={styles.doneText}>{row.todo.text}</p>
         <p className={styles.meta}>
-          {row.todo.doneAt && formatDoneAt(row.todo.doneAt, today)}
+          {row.todo.doneAt && doneAtLabel(row.todo.doneAt, today)}
           {taken}
         </p>
       </div>
@@ -191,6 +183,17 @@ function BacklogItem({ row, today, onRestore }: { row: BacklogRow; today: string
         撤回清单
       </button>
     </li>
+  );
+}
+
+function BacklogList({ rows, today, onRestore }: { rows: BacklogRow[]; today: string; onRestore: (id: string) => void }) {
+  if (!rows.length) return <p className={styles.empty}>勾掉的条目会出现在这里。</p>;
+  return (
+    <ul className={styles.list}>
+      {rows.map((row) => (
+        <BacklogItem key={row.todo.id} row={row} today={today} onRestore={onRestore} />
+      ))}
+    </ul>
   );
 }
 
@@ -247,8 +250,8 @@ export function Home({ email }: { email: string }) {
   }
 
   /** 存上了才弹「撤销」，免得撤销比原来的操作先写进数据库。 */
-  async function runUndoable(message: string, changes: Promise<Diff | null>) {
-    const saved = await changes;
+  async function runUndoable(message: string, saving: Promise<Diff | null>) {
+    const saved = await saving;
     if (saved) setUndoable({ message, changes: saved });
   }
 
@@ -324,16 +327,5 @@ export function Home({ email }: { email: string }) {
       </main>
       {undoable && <UndoToast undoable={undoable} onUndo={undoLast} />}
     </>
-  );
-}
-
-function BacklogList({ rows, today, onRestore }: { rows: BacklogRow[]; today: string; onRestore: (id: string) => void }) {
-  if (!rows.length) return <p className={styles.empty}>勾掉的条目会出现在这里。</p>;
-  return (
-    <ul className={styles.list}>
-      {rows.map((row) => (
-        <BacklogItem key={row.todo.id} row={row} today={today} onRestore={onRestore} />
-      ))}
-    </ul>
   );
 }

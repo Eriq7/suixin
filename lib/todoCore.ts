@@ -64,7 +64,7 @@ function cleanText(text: string): string {
 }
 
 /** 找到要操作的那一条；找不到说明别的设备已经删了。 */
-function find(todos: Todo[], id: string): Todo {
+function findTodo(todos: Todo[], id: string): Todo {
   const found = todos.find((t) => t.id === id);
   if (!found) throw new TodoError("这一条已经不在了。");
   return found;
@@ -87,23 +87,23 @@ export function apply(todos: Todo[], operation: Operation, today: string): Todo[
       return [...todos, added];
     }
     case "editText": {
-      find(todos, operation.id);
+      findTodo(todos, operation.id);
       const text = cleanText(operation.text);
       return todos.map((t) => (t.id === operation.id ? { ...t, text } : t));
     }
     case "complete": {
-      if (find(todos, operation.id).place === "done") throw new TodoError("这一条已经勾掉了。");
+      if (findTodo(todos, operation.id).place === "done") throw new TodoError("这一条已经勾掉了。");
       return todos.map((t) =>
         t.id === operation.id ? { ...t, place: "done", priorityRank: null, doneAt: operation.doneAt } : t,
       );
     }
     case "restore": {
       // 回到清单原来的位置，加入日期不动，所以天数接着算。
-      if (find(todos, operation.id).place !== "done") throw new TodoError("这一条不在 Backlog 里了。");
+      if (findTodo(todos, operation.id).place !== "done") throw new TodoError("这一条不在 Backlog 里了。");
       return todos.map((t) => (t.id === operation.id ? { ...t, place: "list", doneAt: null } : t));
     }
     case "remove": {
-      find(todos, operation.id);
+      findTodo(todos, operation.id);
       return todos.filter((t) => t.id !== operation.id);
     }
   }
@@ -162,9 +162,14 @@ function dayNumber(date: string): number {
   return Date.UTC(y, m - 1, d) / 86_400_000;
 }
 
+/** 两个本地日期差几天。别的设备时钟快了会算出负数，按 0 算。 */
+function daysBetween(from: string, to: string): number {
+  return Math.max(0, dayNumber(to) - dayNumber(from));
+}
+
 export function ageOf(todo: Todo, today: string): Age {
   if (todo.addedOn === null) return { kind: "pending" };
-  const days = Math.max(0, dayNumber(today) - dayNumber(todo.addedOn));
+  const days = daysBetween(todo.addedOn, today);
   return { kind: "days", days, stale: days >= STALE_DAYS };
 }
 
@@ -179,7 +184,7 @@ export function listView(todos: Todo[], today: string): ListRow[] {
 
 function daysTaken(todo: Todo): number | null {
   if (todo.addedOn === null || todo.doneAt === null) return null;
-  return Math.max(0, dayNumber(localDate(new Date(todo.doneAt))) - dayNumber(todo.addedOn));
+  return daysBetween(todo.addedOn, localDate(new Date(todo.doneAt)));
 }
 
 /** Backlog：只列做完的，按完成时间倒序，新的在上面。 */
@@ -190,8 +195,16 @@ export function backlogView(todos: Todo[]): BacklogRow[] {
     .map((todo) => ({ todo, daysTaken: daysTaken(todo) }));
 }
 
+const pad = (n: number) => String(n).padStart(2, "0");
+
 /** 这台设备本地时区的今天。 */
 export function localDate(now: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** Backlog 上显示的完成时间，按本地时区；今年的不写年份。 */
+export function doneAtLabel(doneAt: string, today: string): string {
+  const date = new Date(doneAt);
+  const year = localDate(date).slice(0, 4) === today.slice(0, 4) ? "" : `${date.getFullYear()}年`;
+  return `${year}${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }

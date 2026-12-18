@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { apply, applyChange, backlogView, diff, listView, localDate, revert, TodoError, type Todo } from "./todoCore";
+import { apply, applyChange, backlogView, diff, doneAtLabel, listView, localDate, revert, TodoError, type Todo } from "./todoCore";
 
 const TODAY = "2026-12-18";
 
@@ -191,6 +191,11 @@ describe("Backlog 视图", () => {
       todo({ id: "b", addedOn: "2026-12-18", place: "done", doneAt: at(2026, 12, 18, 0) }),
     ]);
     expect(rows.map((row) => row.daysTaken)).toEqual([18, 0]);
+  });
+
+  test("完成时间按本地时区显示，今年的不写年份", () => {
+    expect(doneAtLabel(new Date(2026, 11, 18, 9, 5).toISOString(), TODAY)).toBe("12月18日 09:05");
+    expect(doneAtLabel(new Date(2025, 10, 3, 20, 0).toISOString(), TODAY)).toBe("2025年11月3日 20:00");
   });
 
   test("加入日期待定的，不算用了几天", () => {
