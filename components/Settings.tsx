@@ -22,7 +22,7 @@ function StatusLine({ status }: { status: KeyStatus }) {
         </p>
       );
     case "locked":
-      return <p>这个账号存了 {providerName(status.provider)} 的 key，这台设备还没解开。输入登录密码就能解开。</p>;
+      return <p>这个账号存了 {providerName(status.provider)} 的 key，这台设备还没解开。输入随心的登录密码就能解开。</p>;
     case "stale":
       return (
         <p className={page.error} role="alert">
@@ -38,7 +38,7 @@ function PasswordField({ email, value, onChange }: { email: string; value: strin
     <>
       <input type="email" name="username" autoComplete="username" value={email} readOnly hidden />
       <label className={form.field}>
-        <span>登录密码</span>
+        <span>随心的登录密码</span>
         <input
           className={form.input}
           type="password"
@@ -136,7 +136,7 @@ function KeyForm({
         />
       </label>
       <PasswordField email={email} value={password} onChange={setPassword} />
-      <p className={page.note}>key 用登录密码加密后才存到云端，在别的设备上登录时自动解开。</p>
+      <p className={page.note}>就是你登录随心用的那个密码。key 用它加密后才存到云端，在别的设备上登录时自动解开。</p>
       {saved && (
         <p className={form.notice} role="status">
           存好了。
