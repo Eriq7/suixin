@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { forgetThisDevice } from "@/lib/aiKey";
 import { loadSession, watchSession, type StoredSession } from "@/lib/auth";
 import { AuthForm } from "./AuthForm";
 import { Home } from "./Home";
@@ -22,9 +23,11 @@ export function App() {
 
   useEffect(() => {
     void refresh();
-    return watchSession((next) =>
-      setState((current) => (next.status === "signedOut" || current.status === "offline" ? next : current)),
-    );
+    return watchSession((next) => {
+      // 退出了就把这台设备上解开的 AI key 清掉，下一个用这个浏览器的人拿不到。
+      if (next.status === "signedOut") forgetThisDevice();
+      setState((current) => (next.status === "signedOut" || current.status === "offline" ? next : current));
+    });
   }, [refresh]);
 
   switch (state.status) {
@@ -37,6 +40,6 @@ export function App() {
       // 所以不跟着登录事件切页面，等表单自己说完成。
       return <AuthForm onSignedIn={refresh} />;
     case "signedIn":
-      return <Home email={state.session.user.email ?? ""} />;
+      return <Home userId={state.session.user.id} email={state.session.user.email ?? ""} />;
   }
 }

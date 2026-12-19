@@ -22,6 +22,13 @@ begin
   get diagnostics n = row_count;
   if n <> 1 then failed := failed || ' A cannot edit own todo;'; end if;
 
+  -- A saves and replaces an encrypted AI key (the app upserts with its own user_id).
+  insert into public.ai_keys (user_id, provider, salt, iv, ciphertext, iterations) values (a, 'openai', 's', 'i', 'c', 1);
+  insert into public.ai_keys (user_id, provider, salt, iv, ciphertext, iterations) values (a, 'anthropic', 's2', 'i2', 'c2', 1)
+    on conflict (user_id) do update set provider = excluded.provider, ciphertext = excluded.ciphertext;
+  select count(*) into n from public.ai_keys where provider = 'anthropic';
+  if n <> 1 then failed := failed || ' A cannot replace own key;'; end if;
+
   -- B must not see, edit, delete or forge A's rows.
   execute 'reset role';
   execute format(as_user, b);
@@ -39,6 +46,17 @@ begin
     failed := failed || ' B writes row as A;';
   exception when insufficient_privilege then null;
   end;
+  select count(*) into n from public.ai_keys;
+  if n <> 0 then failed := failed || ' B reads A key;'; end if;
+  update public.ai_keys set ciphertext = 'hacked';
+  get diagnostics n = row_count;
+  if n <> 0 then failed := failed || ' B edits A key;'; end if;
+  begin
+    insert into public.ai_keys (user_id, provider, salt, iv, ciphertext, iterations) values (a, 'google', 's', 'i', 'c', 1)
+      on conflict (user_id) do update set ciphertext = 'hacked';
+    failed := failed || ' B overwrites A key;';
+  exception when insufficient_privilege then null;
+  end;
 
   -- Not logged in: no access at all.
   execute 'reset role';
@@ -46,6 +64,11 @@ begin
   begin
     select count(*) into n from public.todos;
     failed := failed || ' anon reads todos;';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    select count(*) into n from public.ai_keys;
+    failed := failed || ' anon reads keys;';
   exception when insufficient_privilege then null;
   end;
 

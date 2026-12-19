@@ -1,0 +1,57 @@
+.section {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 24rem;
+}
+
+.heading {
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.subheading {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* 三家并排，像一个分段按钮。 */
+.providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0;
+  border: 0;
+}
+
+.providers legend {
+  margin-bottom: 0.25rem;
+}
+
+.provider {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+  cursor: pointer;
+}
+
+.provider:has(input:checked) {
+  border-color: var(--ink);
+  background: var(--paper);
+  font-weight: 600;
+}
+
+.provider:has(input:focus-visible) {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
+}
+
+/* 圆点藏起来，整块就是按钮；input 留在页面里，键盘和读屏照样能用。 */
+.provider input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}

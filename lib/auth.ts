@@ -110,6 +110,18 @@ export async function setPassword(password: string): Promise<void> {
   if (error && error.code !== "same_password") throw toFailure(error);
 }
 
+export async function currentUserId(): Promise<string | null> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.user.id ?? null;
+}
+
+/** 核对已登录账号的密码：用这个密码重新登录一次，不对就抛出。 */
+export async function verifyPassword(email: string, password: string): Promise<void> {
+  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error?.code === "invalid_credentials") throw new AuthFailure("登录密码不对。");
+  if (error) throw toFailure(error);
+}
+
 /** 只退出这台设备。默认的 global 会把手机和电脑一起退掉。 */
 export async function signOut(): Promise<void> {
   const { error } = await supabase.auth.signOut({ scope: "local" });

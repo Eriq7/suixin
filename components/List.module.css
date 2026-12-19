@@ -62,6 +62,40 @@
   font-weight: 700;
 }
 
+/* 右上角进设置，比三页的字小，不抢眼。 */
+.settings {
+  flex: none;
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+}
+
+.settings:hover,
+.settings[aria-current="page"] {
+  color: var(--ink);
+}
+
+.settings[aria-current="page"] {
+  font-weight: 600;
+}
+
+/* 重设密码后 key 解不开的提示，一直留着直到重填。 */
+.keyNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--alarm) 10%, transparent);
+  color: var(--alarm);
+  font-size: 0.9375rem;
+}
+
 .error {
   color: var(--alarm);
 }

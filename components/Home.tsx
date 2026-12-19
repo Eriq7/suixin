@@ -19,6 +19,8 @@ import {
 } from "@/lib/todoCore";
 import page from "./Page.module.css";
 import styles from "./List.module.css";
+import { Settings } from "./Settings";
+import { useAiKey } from "./useAiKey";
 import { useTodos } from "./useTodos";
 
 /** 回车提交。中文输入法选字时按的回车不算。 */
@@ -279,7 +281,8 @@ const VIEWS = [
   ["backlog", "Backlog"],
 ] as const;
 
-type View = (typeof VIEWS)[number][0];
+/** 设置页不在三页里，从右上角进。 */
+type View = (typeof VIEWS)[number][0] | "settings";
 
 /** 本地日期；页面一直开着过了午夜，天数也跟着变。 */
 function useToday(): string {
@@ -291,8 +294,9 @@ function useToday(): string {
   return today;
 }
 
-export function Home({ email }: { email: string }) {
+export function Home({ userId, email }: { userId: string; email: string }) {
   const { todos, disconnected, error, run, undo } = useTodos();
+  const aiKey = useAiKey(userId);
   const [signOutError, setSignOutError] = useState("");
   // 打开随心默认是优先页。
   const [view, setView] = useState<View>("priority");
@@ -379,7 +383,18 @@ export function Home({ email }: { email: string }) {
               </button>
             ))}
           </nav>
+          <button className={styles.settings} aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>
+            设置
+          </button>
         </header>
+        {aiKey.status?.kind === "stale" && view !== "settings" && (
+          <p className={styles.keyNotice} role="alert">
+            密码重设过，之前存的 AI key 解不开了。
+            <button className={page.link} onClick={() => setView("settings")}>
+              去设置里重新填
+            </button>
+          </p>
+        )}
         {todos && view === "priority" && (
           priorityRows.length ? (
             <ul className={styles.list}>
@@ -421,6 +436,16 @@ export function Home({ email }: { email: string }) {
         )}
         {todos && view === "backlog" && (
           <BacklogList rows={backlogView(todos)} today={today} onRestore={(id) => void run({ type: "restore", id })} />
+        )}
+        {view === "settings" && (
+          <Settings
+            userId={userId}
+            email={email}
+            status={aiKey.status}
+            error={aiKey.error}
+            onStatus={aiKey.setStatus}
+            onReload={aiKey.reload}
+          />
         )}
         <footer className={styles.footer}>
           <span>{email}</span>

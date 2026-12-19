@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
+import { unlockWithPassword } from "@/lib/aiKey";
 import * as auth from "@/lib/auth";
 import { Mark } from "./Mark";
 import { ResendButton } from "./ResendButton";
@@ -69,6 +70,20 @@ export function AuthForm({ onSignedIn }: { onSignedIn: () => void }) {
     }
   }
 
+  /**
+   * 手上有登录密码，顺手把云端存的 AI key 在这台设备上解开；重设过密码就记下要重填。
+   * 出错不挡登录，之后在设置页也能解锁。
+   */
+  async function finishSignIn() {
+    try {
+      const userId = await auth.currentUserId();
+      if (userId) await unlockWithPassword(userId, password);
+    } catch {
+      // 设置页会显示没解锁。
+    }
+    onSignedIn();
+  }
+
   async function finishWithCode(confirm: (email: string, code: string) => Promise<void>) {
     if (!codeAccepted.current) {
       await confirm(email, code);
@@ -76,12 +91,12 @@ export function AuthForm({ onSignedIn }: { onSignedIn: () => void }) {
     }
     // 注册也要存一次：这个邮箱以前注册到一半的话，Supabase 留着的是那一次的密码，不是刚填的这个。
     await auth.setPassword(password);
-    onSignedIn();
+    await finishSignIn();
   }
 
   const submitStep: Record<Step, () => Promise<void>> = {
     async signIn() {
-      if ((await auth.signIn(email, password)) === "signedIn") onSignedIn();
+      if ((await auth.signIn(email, password)) === "signedIn") await finishSignIn();
       else goToCode("confirmSignUp");
     },
     async signUp() {
