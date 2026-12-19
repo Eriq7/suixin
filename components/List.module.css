@@ -327,7 +327,12 @@
   color: var(--alarm);
 }
 
-/* Backlog */
+/* Backlog：做完的条目像 Notion 的圆点列表，不带勾选框、不划横线。 */
+.bullet {
+  flex: none;
+  margin-right: -0.25rem;
+}
+
 .done {
   flex: 1;
   min-width: 0;

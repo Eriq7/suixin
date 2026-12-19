@@ -5,14 +5,18 @@
  * 用法：
  *   node scripts/notion-import.mts <数据.json> <账号邮箱> > /tmp/notion-import.sql
  *   supabase db query --linked -f /tmp/notion-import.sql
+ * 本机连不上数据库端口（5432/6543）时，把 SQL 包成 {"query": "…"}，POST 到
+ * https://api.supabase.com/v1/projects/<ref>/database/query（带第二个 Supabase 号的 token），效果一样。
  * 数据和生成的 SQL 都放在仓库外面，免得误提交进公开仓库。
  *
- * 只放 Notion 上没勾掉的条目。数据格式（list 按 Notion「每日随心目标」原来的顺序，priority 是「动态优先事项」，按先后成为优先 1～3）：
+ * 数据格式（list 是「每日随心目标」上没勾掉的，按 Notion 原来的顺序；priority 是「动态优先事项」上没勾掉的，按先后成为优先 1～3；
+ * done 是做完的，进 Backlog，doneAt 是完成时间）：
  *   {
  *     "list":     [{ "text": "知道日期的", "addedOn": "2026-11-03" }, { "text": "不知道日期的", "addedOn": null }],
- *     "priority": [{ "text": "…", "addedOn": null }]
+ *     "priority": [{ "text": "…", "addedOn": null }],
+ *     "done":     [{ "text": "…", "addedOn": "2026-11-02", "doneAt": "2026-11-07T23:49:00Z" }]
  *   }
- * 同一条在 list 和 priority 里都有，只导一次，放进优先页、保留它在清单里的先后。
+ * 同一条在 list 和 priority 里都有，只导一次，放进优先页、保留它在清单里的先后。done 里允许同样的文字出现多次（同一件事做过几回）。
  *
  * 生成的 SQL 整段一起成功或一起失败。导进来的条目排在账号现有条目的上面（它们比随心里新加的早）。
  * 账号已有优先条目、或者已经有同样文字的条目（比如导过一次），就整段报错，什么都不写。
@@ -28,16 +32,23 @@ interface Entry {
   addedOn: string | null;
 }
 
+interface DoneEntry extends Entry {
+  /** 完成那一刻的时间戳（ISO）。 */
+  doneAt: string;
+}
+
 interface ImportData {
   list: Entry[];
   priority: Entry[];
+  done: DoneEntry[];
 }
 
 interface ImportRow {
   text: string;
   addedOn: string | null;
-  place: "list" | "priority";
+  place: "list" | "priority" | "done";
   priorityRank: number | null;
+  doneAt: string | null;
 }
 
 function isDate(value: string): boolean {
@@ -54,13 +65,21 @@ function clean(entry: Entry, today: string): Entry {
   return { text, addedOn: entry.addedOn };
 }
 
+function cleanDone(entry: DoneEntry, today: string): DoneEntry {
+  const { text, addedOn } = clean(entry, today);
+  const doneAt = new Date(entry.doneAt);
+  if (Number.isNaN(doneAt.getTime()) || doneAt.getTime() > Date.now()) throw new Error(`「${text}」的完成时间 ${entry.doneAt} 不对。`);
+  if (addedOn !== null && addedOn > localDate(doneAt)) throw new Error(`「${text}」的加入日期晚于完成时间。`);
+  return { text, addedOn, doneAt: doneAt.toISOString() };
+}
+
 /** 按清单里的先后排好要写入的条目。 */
 function buildRows(data: ImportData, today: string): ImportRow[] {
   const list = data.list.map((entry) => clean(entry, today));
   const priority = data.priority.map((entry) => clean(entry, today));
   if (priority.length > MAX_PRIORITY) throw new Error(`优先最多 ${MAX_PRIORITY} 条，这里有 ${priority.length} 条。`);
 
-  const rows: ImportRow[] = list.map((entry) => ({ ...entry, place: "list", priorityRank: null }));
+  const rows: ImportRow[] = list.map((entry) => ({ ...entry, place: "list", priorityRank: null, doneAt: null }));
   for (const [name, entries] of [["清单", list], ["优先", priority]] as const) {
     const seen = new Set<string>();
     for (const { text } of entries) {
@@ -77,9 +96,10 @@ function buildRows(data: ImportData, today: string): ImportRow[] {
       inList.place = "priority";
       inList.priorityRank = index + 1;
     } else {
-      rows.push({ ...entry, place: "priority", priorityRank: index + 1 });
+      rows.push({ ...entry, place: "priority", priorityRank: index + 1, doneAt: null });
     }
   });
+  for (const entry of data.done) rows.push({ ...cleanDone(entry, today), place: "done", priorityRank: null });
   return rows;
 }
 
@@ -94,7 +114,7 @@ function buildSql(rows: ImportRow[], email: string): string {
   const values = rows
     .map(
       (row, index) =>
-        `    (${literal(row.text)}, ${row.addedOn === null ? "null" : `${literal(row.addedOn)}::date`}, ${index}, ${literal(row.place)}, ${literal(row.priorityRank)})`,
+        `    (${literal(row.text)}, ${row.addedOn === null ? "null" : `${literal(row.addedOn)}::date`}, ${index}, ${literal(row.place)}, ${literal(row.priorityRank)}, ${row.doneAt === null ? "null" : `${literal(row.doneAt)}::timestamptz`})`,
     )
     .join(",\n");
   const importsPriority = rows.some((row) => row.place === "priority");
@@ -108,7 +128,7 @@ begin
   select id into uid from auth.users where lower(email) = lower(${literal(email)});
   if uid is null then raise exception '找不到账号 %', ${literal(email)}; end if;
 
-  create temp table notion_import (text text, added_on date, offset_in_list integer, place text, priority_rank smallint) on commit drop;
+  create temp table notion_import (text text, added_on date, offset_in_list integer, place text, priority_rank smallint, done_at timestamptz) on commit drop;
   insert into notion_import values
 ${values};
 
@@ -120,8 +140,8 @@ ${values};
 
   -- 排在现有条目上面：最后一条导入的紧挨着现在的第一条。
   select coalesce(min(position), 1) into base from public.todos where user_id = uid;
-  insert into public.todos (id, user_id, text, added_on, position, place, priority_rank)
-  select gen_random_uuid(), uid, text, added_on, base - ${n} + offset_in_list, place, priority_rank
+  insert into public.todos (id, user_id, text, added_on, position, place, priority_rank, done_at)
+  select gen_random_uuid(), uid, text, added_on, base - ${n} + offset_in_list, place, priority_rank, done_at
   from notion_import;
 
   raise notice '导入了 % 条', ${n};
@@ -129,10 +149,10 @@ end $notion_import$;
 `;
 }
 
-function today(): string {
-  const now = new Date();
+/** 本地时区的 "YYYY-MM-DD"，跟 lib/todoCore.ts 的 localDate 一样。 */
+function localDate(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 const [dataPath, email] = process.argv.slice(2);
@@ -141,4 +161,4 @@ if (!dataPath || !email) {
   process.exit(1);
 }
 const data = JSON.parse(readFileSync(dataPath, "utf8")) as ImportData;
-process.stdout.write(buildSql(buildRows({ list: data.list ?? [], priority: data.priority ?? [] }, today()), email));
+process.stdout.write(buildSql(buildRows({ list: data.list ?? [], priority: data.priority ?? [], done: data.done ?? [] }, localDate(new Date())), email));

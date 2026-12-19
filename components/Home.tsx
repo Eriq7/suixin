@@ -231,6 +231,9 @@ function BacklogItem({ row, today, onRestore }: { row: BacklogRow; today: string
   const taken = row.daysTaken === null ? "" : row.daysTaken === 0 ? " · 当天做完" : ` · 用了 ${row.daysTaken} 天`;
   return (
     <li className={styles.item}>
+      <span className={styles.bullet} aria-hidden="true">
+        •
+      </span>
       <div className={styles.done}>
         <p className={styles.doneText}>{row.todo.text}</p>
         <p className={styles.meta}>
