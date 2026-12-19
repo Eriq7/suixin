@@ -272,7 +272,8 @@ function AiBar({
   todos: Todo[] | null;
   /** 把 AI 翻译好的操作交出去执行；存上了返回 true。 */
   onTranslated: (translation: Translation) => Promise<boolean>;
-  onOpenSettings: () => void;
+  /** 已经在设置页就不传，不显示「去设置」。 */
+  onOpenSettings?: () => void;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -284,26 +285,31 @@ function AiBar({
       <div className={styles.aiBar}>
         <p className={styles.aiNotice}>
           {why}
-          <button className={page.link} onClick={onOpenSettings}>
-            去设置
-          </button>
+          {onOpenSettings && (
+            <button className={page.link} onClick={onOpenSettings}>
+              去设置
+            </button>
+          )}
         </p>
       </div>
     );
   }
 
-  const ready = status?.kind === "ready" && todos !== null;
+  // 走到这里，status 不是 null（还在查）就是 ready。
+  const unlocked = status;
+  const ready = unlocked !== null && todos !== null;
 
   async function send() {
     const sentence = text.trim();
-    if (!sentence || busy || status?.kind !== "ready" || !todos) return;
+    if (!sentence || busy || !unlocked || !todos) return;
     setBusy(true);
     setError("");
     try {
       const ai = await loadAi().catch(() => null);
-      if (!ai) return setError("没连上，再试一次。");
+      // 跟 AI 调用没连上时的说法一样。
+      if (!ai) return setError("没连上 AI，检查一下网络再试。");
       try {
-        const translation = await ai.translate({ model: ai.modelFor(status.provider, status.key), sentence, todos });
+        const translation = await ai.translate({ model: ai.modelFor(unlocked.provider, unlocked.key), sentence, todos });
         // 没存上就留着这句话，方便再发一次。
         if (await onTranslated(translation)) setText("");
       } catch (failure) {
@@ -324,7 +330,7 @@ function AiBar({
     <div className={styles.aiBar}>
       {busy && (
         <p className={styles.aiStatus} role="status">
-          {status?.kind === "ready" && providerName(status.provider)} 正在处理…
+          {unlocked && providerName(unlocked.provider)} 正在处理…
         </p>
       )}
       {error && (
@@ -422,10 +428,11 @@ export function Home({ userId, email }: { userId: string; email: string }) {
     }
   }
 
-  /** 存上了才弹「撤销」，免得撤销比原来的操作先写进数据库。 */
-  async function runUndoable(message: string, saving: Promise<Diff | null>) {
+  /** 存上了才弹「撤销」，免得撤销比原来的操作先写进数据库。存上了返回 true。 */
+  async function runUndoable(message: string, saving: Promise<Diff | null>): Promise<boolean> {
     const saved = await saving;
     if (saved) setToast({ message, changes: saved });
+    return Boolean(saved);
   }
 
   /** AI 新增直接生效，屏幕下方显示 AI 的说明，能撤销。没有要做的操作时只显示说明。 */
@@ -434,9 +441,7 @@ export function Home({ userId, email }: { userId: string; email: string }) {
       setToast({ message: reply });
       return true;
     }
-    const saved = await runAll(operations);
-    if (saved) setToast({ message: reply, changes: saved });
-    return Boolean(saved);
+    return runUndoable(reply, runAll(operations));
   }
 
   function textOf(id: string): string {
@@ -574,12 +579,15 @@ export function Home({ userId, email }: { userId: string; email: string }) {
           )}
         </footer>
       </main>
-      {/* 底部固定的一栏：提示叠在 AI 输入框上面。设置页不放 AI 输入框。 */}
+      {/* 底部固定的一栏：提示叠在 AI 输入框上面。 */}
       <div className={styles.dock}>
         {toast && <ToastBar toast={toast} onUndo={() => void undoLast()} />}
-        {view !== "settings" && (
-          <AiBar status={aiKey.status} todos={todos} onTranslated={addFromAi} onOpenSettings={() => setView("settings")} />
-        )}
+        <AiBar
+          status={aiKey.status}
+          todos={todos}
+          onTranslated={addFromAi}
+          onOpenSettings={view === "settings" ? undefined : () => setView("settings")}
+        />
       </div>
     </>
   );

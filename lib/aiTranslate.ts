@@ -10,24 +10,22 @@ import { z } from "zod";
 import type { Provider } from "./aiKey";
 import { listView, localDate, priorityView, type Operation, type Todo } from "./todoCore";
 
-const schema = z.object({
+/** 约定 AI 必须按这个格式回：一句说明，加一组操作。 */
+const translationSchema = z.object({
   reply: z.string(),
   operations: z.array(z.object({ type: z.literal("add"), text: z.string() })),
 });
 
-/**
- * 用户选的那家 AI，各固定一个便宜模型。浏览器直接调厂商，key 不经过我们的服务器。
- * fetch 只给测试换成假的用。
- */
-export function modelFor(provider: Provider, apiKey: string, fetch?: typeof globalThis.fetch): LanguageModel {
+/** 用户选的那家 AI，各固定一个便宜模型。浏览器直接调厂商，key 不经过我们的服务器。 */
+export function modelFor(provider: Provider, apiKey: string): LanguageModel {
   switch (provider) {
     case "openai":
-      return createOpenAI({ apiKey, fetch })("gpt-6-luna");
+      return createOpenAI({ apiKey })("gpt-6-luna");
     case "anthropic":
       // Anthropic 要这个请求头才肯让浏览器直接调。
-      return createAnthropic({ apiKey, fetch, headers: { "anthropic-dangerous-direct-browser-access": "true" } })("claude-haiku-5-5");
+      return createAnthropic({ apiKey, headers: { "anthropic-dangerous-direct-browser-access": "true" } })("claude-haiku-5-5");
     case "google":
-      return createGoogleGenerativeAI({ apiKey, fetch })("gemini-2.5-flash-lite");
+      return createGoogleGenerativeAI({ apiKey })("gemini-2.5-flash-lite");
   }
 }
 
@@ -40,23 +38,23 @@ const SYSTEM = `你是待办清单「随心」里的助手，把用户的一句�
 /** 给 AI 看的现在的条目：优先和清单，带 id；Backlog 不给。 */
 function describeTodos(todos: Todo[]): string {
   const today = localDate(new Date());
-  const lines = (rows: { todo: Todo }[]) => rows.map(({ todo }) => `- [${todo.id}] ${todo.text}`).join("\n") || "（空）";
-  return `现在的优先：\n${lines(priorityView(todos, today))}\n\n现在的清单：\n${lines(listView(todos, today))}`;
+  const bulleted = (rows: { todo: Todo }[]) => rows.map(({ todo }) => `- [${todo.id}] ${todo.text}`).join("\n") || "（空）";
+  return `现在的优先：\n${bulleted(priorityView(todos, today))}\n\n现在的清单：\n${bulleted(listView(todos, today))}`;
 }
 
-export type AddOperation = Extract<Operation, { type: "add" }>;
+type AddOperation = Extract<Operation, { type: "add" }>;
 
 /** message 是可以直接给用户看的中文。 */
 export class AiError extends Error {}
 
 /** 厂商那边出的错，换成用户看得懂的一句话。 */
-function toAiError(failure: unknown): unknown {
+function toAiError(failure: unknown): AiError {
   // 重试过还是失败，看最后一次的错。
   const error = RetryError.isInstance(failure) ? failure.lastError : failure;
   // 浏览器里 fetch 直接失败（断网、被拦）是 TypeError，SDK 原样抛出来；没有状态码的 APICallError 也是没连上。
   if (error instanceof TypeError || (APICallError.isInstance(error) && error.statusCode === undefined))
     return new AiError("没连上 AI，检查一下网络再试。");
-  if (!APICallError.isInstance(error)) return failure;
+  if (!APICallError.isInstance(error)) return new AiError("AI 出错了，再试一次。");
   const status = error.statusCode;
   // Google 的 key 不对时回 400，正文里写 API_KEY_INVALID。
   if (status === 401 || status === 403 || error.responseBody?.includes("API_KEY_INVALID"))
@@ -80,11 +78,11 @@ export async function translate({
   sentence: string;
   todos: Todo[];
 }): Promise<Translation> {
-  let output: z.infer<typeof schema>;
+  let output: z.infer<typeof translationSchema>;
   try {
     ({ output } = await generateText({
       model,
-      output: Output.object({ schema }),
+      output: Output.object({ schema: translationSchema }),
       system: SYSTEM,
       // 翻译一句话用不着多想，关掉推理，回得快。
       reasoning: "none",
