@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { apply, applyChange, backlogView, diff, doneAtLabel, listView, localDate, revert, TodoError, type Todo } from "./todoCore";
+import { apply, applyChange, backlogView, diff, doneAtLabel, listView, localDate, priorityView, TodoError, undo, type Todo } from "./todoCore";
 
 const TODAY = "2026-12-18";
 
@@ -132,7 +132,7 @@ describe("没存上时撤回", () => {
     const before = [todo({ id: "a", text: "买菜" })];
     const after = apply(apply(before, { type: "add", id: "c", text: "读书" }, TODAY), { type: "editText", id: "a", text: "买水果" }, TODAY);
     const meanwhile = applyChange(after, { type: "upsert", todo: todo({ id: "x", text: "手机上加的", position: 9 }) });
-    const restored = revert(meanwhile, diff(before, after));
+    const restored = undo(meanwhile, diff(before, after));
     expect(listView(restored, TODAY).map((row) => row.todo.text)).toEqual(["买菜", "手机上加的"]);
   });
 });
@@ -252,7 +252,7 @@ describe("撤销", () => {
       type: "upsert",
       todo: todo({ id: "a", text: "买水果", position: 1, place: "done", doneAt: "2026-12-18T17:00:00+00:00" }),
     });
-    const undone = revert(meanwhile, diff(before, completed));
+    const undone = undo(meanwhile, diff(before, completed));
     expect(listView(undone, TODAY).map((row) => row.todo.text)).toEqual(["买水果", "跑步"]);
     expect(backlogView(undone)).toEqual([]);
   });
@@ -260,7 +260,7 @@ describe("撤销", () => {
   test("撤销删除：原样回来，加入日期和位置都不变", () => {
     const before = [todo({ id: "a", text: "买菜", addedOn: "2026-12-01", position: 1 }), todo({ id: "b", text: "跑步", position: 2 })];
     const removed = apply(before, { type: "remove", id: "a" }, TODAY);
-    const undone = revert(removed, diff(before, removed));
+    const undone = undo(removed, diff(before, removed));
     expect(listView(undone, TODAY).map((row) => [row.todo.text, row.age])).toEqual([
       ["买菜", { kind: "days", days: 17, stale: false }],
       ["跑步", { kind: "days", days: 0, stale: false }],
@@ -271,6 +271,201 @@ describe("撤销", () => {
     const before = [todo({ id: "a", text: "买菜" })];
     const completed = apply(before, { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY);
     const meanwhile = applyChange(completed, { type: "remove", id: "a" });
-    expect(revert(meanwhile, diff(before, completed))).toEqual([]);
+    expect(undo(meanwhile, diff(before, completed))).toEqual([]);
+  });
+});
+
+describe("设为优先", () => {
+  test("条目从清单移到优先页，按设为优先的先后编号", () => {
+    const before = [todo({ id: "a", text: "买菜", position: 1 }), todo({ id: "b", text: "跑步", position: 2 })];
+    let after = apply(before, { type: "prioritize", id: "b" }, TODAY);
+    after = apply(after, { type: "prioritize", id: "a" }, TODAY);
+    expect(priorityView(after, TODAY).map((row) => [row.rank, row.todo.text])).toEqual([
+      [1, "跑步"],
+      [2, "买菜"],
+    ]);
+    expect(listView(after, TODAY)).toEqual([]);
+  });
+
+  test("已经有 3 条时，第 4 条被拒绝", () => {
+    const before = [
+      todo({ id: "a", place: "priority", priorityRank: 1 }),
+      todo({ id: "b", place: "priority", priorityRank: 2 }),
+      todo({ id: "c", place: "priority", priorityRank: 3 }),
+      todo({ id: "d", position: 4 }),
+    ];
+    expect(() => apply(before, { type: "prioritize", id: "d" }, TODAY)).toThrow(TodoError);
+  });
+
+  test("已经在优先页或 Backlog 里的条目被拒绝", () => {
+    const before = [todo({ id: "a", place: "priority", priorityRank: 1 }), todo({ id: "b", place: "done", doneAt: at(2026, 12, 17) })];
+    expect(() => apply(before, { type: "prioritize", id: "a" }, TODAY)).toThrow(TodoError);
+    expect(() => apply(before, { type: "prioritize", id: "b" }, TODAY)).toThrow(TodoError);
+  });
+});
+
+/** 优先页上 a、b、c 三条，清单里还有 d。 */
+function threePriorities(): Todo[] {
+  return [
+    todo({ id: "a", text: "买菜", position: 1, place: "priority", priorityRank: 1 }),
+    todo({ id: "b", text: "跑步", position: 2, place: "priority", priorityRank: 2 }),
+    todo({ id: "c", text: "读书", position: 3, place: "priority", priorityRank: 3 }),
+    todo({ id: "d", text: "写周报", position: 4 }),
+  ];
+}
+
+function priorityTexts(todos: Todo[]): [number, string][] {
+  return priorityView(todos, TODAY).map((row) => [row.rank, row.todo.text]);
+}
+
+describe("放回清单", () => {
+  test("回到清单原来的位置，后面的往前补编号，空出位置", () => {
+    const after = apply(threePriorities(), { type: "unprioritize", id: "a" }, TODAY);
+    expect(listView(after, TODAY).map((row) => row.todo.text)).toEqual(["买菜", "写周报"]);
+    expect(priorityTexts(after)).toEqual([
+      [1, "跑步"],
+      [2, "读书"],
+    ]);
+    expect(priorityTexts(apply(after, { type: "prioritize", id: "d" }, TODAY))).toEqual([
+      [1, "跑步"],
+      [2, "读书"],
+      [3, "写周报"],
+    ]);
+  });
+
+  test("不在优先页的条目被拒绝", () => {
+    expect(() => apply(threePriorities(), { type: "unprioritize", id: "d" }, TODAY)).toThrow(TodoError);
+  });
+});
+
+describe("优先页里勾掉或删除", () => {
+  test("勾掉第 1 条：进 Backlog，后面的往前补编号，能再设一条", () => {
+    const after = apply(threePriorities(), { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY);
+    expect(backlogView(after).map((row) => row.todo.text)).toEqual(["买菜"]);
+    expect(priorityTexts(after)).toEqual([
+      [1, "跑步"],
+      [2, "读书"],
+    ]);
+    expect(priorityTexts(apply(after, { type: "prioritize", id: "d" }, TODAY))).toEqual([
+      [1, "跑步"],
+      [2, "读书"],
+      [3, "写周报"],
+    ]);
+  });
+
+  test("删除第 2 条：后面的往前补编号", () => {
+    const after = apply(threePriorities(), { type: "remove", id: "b" }, TODAY);
+    expect(priorityTexts(after)).toEqual([
+      [1, "买菜"],
+      [2, "读书"],
+    ]);
+  });
+});
+
+describe("调优先的顺序", () => {
+  test("上移、下移跟相邻的换位置", () => {
+    let after = apply(threePriorities(), { type: "moveUp", id: "c" }, TODAY);
+    expect(priorityTexts(after)).toEqual([
+      [1, "买菜"],
+      [2, "读书"],
+      [3, "跑步"],
+    ]);
+    after = apply(after, { type: "moveDown", id: "a" }, TODAY);
+    expect(priorityTexts(after)).toEqual([
+      [1, "读书"],
+      [2, "买菜"],
+      [3, "跑步"],
+    ]);
+  });
+
+  test("勾掉中间一条后再调，顺序照样对", () => {
+    const completed = apply(threePriorities(), { type: "complete", id: "b", doneAt: at(2026, 12, 18) }, TODAY);
+    expect(priorityTexts(apply(completed, { type: "moveUp", id: "c" }, TODAY))).toEqual([
+      [1, "读书"],
+      [2, "买菜"],
+    ]);
+  });
+
+  test("第 1 条不能再上移，最后一条不能再下移，不在优先页的不能移", () => {
+    expect(() => apply(threePriorities(), { type: "moveUp", id: "a" }, TODAY)).toThrow(TodoError);
+    expect(() => apply(threePriorities(), { type: "moveDown", id: "c" }, TODAY)).toThrow(TodoError);
+    expect(() => apply(threePriorities(), { type: "moveUp", id: "d" }, TODAY)).toThrow(TodoError);
+  });
+});
+
+describe("撤销优先页上的勾掉和删除", () => {
+  test("撤销勾掉：回到原来的编号", () => {
+    const before = threePriorities();
+    const completed = apply(before, { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY);
+    expect(priorityTexts(undo(completed, diff(before, completed)))).toEqual([
+      [1, "买菜"],
+      [2, "跑步"],
+      [3, "读书"],
+    ]);
+  });
+
+  test("撤销前又设了一条优先：优先页不超过 3 条，撤回来的那条放回清单", () => {
+    const before = threePriorities();
+    const completed = apply(before, { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY);
+    const refilled = apply(completed, { type: "prioritize", id: "d" }, TODAY);
+    const undone = undo(refilled, diff(before, completed));
+    expect(priorityTexts(undone)).toEqual([
+      [1, "跑步"],
+      [2, "读书"],
+      [3, "写周报"],
+    ]);
+    expect(listView(undone, TODAY).map((row) => row.todo.text)).toEqual(["买菜"]);
+    expect(backlogView(undone)).toEqual([]);
+    expect(undone.filter((t) => t.place === "priority").map((t) => t.priorityRank).sort()).toEqual([1, 2, 3]);
+  });
+
+  test("撤销前调过顺序：撤回来的那条回到原来的编号，其他的保持调过的顺序", () => {
+    const before = threePriorities();
+    const completed = apply(before, { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY);
+    const reordered = apply(completed, { type: "moveUp", id: "c" }, TODAY);
+    const undone = undo(reordered, diff(before, completed));
+    expect(priorityTexts(undone)).toEqual([
+      [1, "买菜"],
+      [2, "读书"],
+      [3, "跑步"],
+    ]);
+    expect(undone.filter((t) => t.place === "priority").map((t) => t.priorityRank).sort()).toEqual([1, 2, 3]);
+  });
+
+  test("撤销删除：放回原来的编号；满了就放回清单", () => {
+    const before = threePriorities();
+    const removed = apply(before, { type: "remove", id: "b" }, TODAY);
+    expect(priorityTexts(undo(removed, diff(before, removed)))).toEqual([
+      [1, "买菜"],
+      [2, "跑步"],
+      [3, "读书"],
+    ]);
+    const refilled = apply(removed, { type: "prioritize", id: "d" }, TODAY);
+    const undone = undo(refilled, diff(before, removed));
+    expect(priorityTexts(undone)).toEqual([
+      [1, "买菜"],
+      [2, "读书"],
+      [3, "写周报"],
+    ]);
+    expect(listView(undone, TODAY).map((row) => row.todo.text)).toEqual(["跑步"]);
+  });
+
+  test("连着勾掉第 1 条和新的第 1 条，撤销后一条：它回到第 1", () => {
+    const first = apply(threePriorities(), { type: "complete", id: "a", doneAt: at(2026, 12, 18) }, TODAY);
+    const second = apply(first, { type: "complete", id: "b", doneAt: at(2026, 12, 18) }, TODAY);
+    expect(priorityTexts(undo(second, diff(first, second)))).toEqual([
+      [1, "跑步"],
+      [2, "读书"],
+    ]);
+  });
+
+  test("没存上时撤回调顺序：回到调之前的顺序", () => {
+    const before = threePriorities();
+    const moved = apply(before, { type: "moveUp", id: "b" }, TODAY);
+    expect(priorityTexts(undo(moved, diff(before, moved)))).toEqual([
+      [1, "买菜"],
+      [2, "跑步"],
+      [3, "读书"],
+    ]);
   });
 });

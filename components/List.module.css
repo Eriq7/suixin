@@ -35,9 +35,30 @@
   margin-bottom: 1rem;
 }
 
-.title {
-  font-size: 2rem;
+/* 顶部三页切换：当前页黑色加粗，其他两页灰色。 */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+
+.tab {
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 1.5rem;
   line-height: 1.2;
+  font-weight: 600;
+}
+
+.tab:hover,
+.tab[aria-current="page"] {
+  color: var(--ink);
+}
+
+.tab[aria-current="page"] {
   font-weight: 700;
 }
 
@@ -172,14 +193,57 @@
   color: var(--ink);
 }
 
+/* 优先页：左边的编号，跟第一行文字对齐。 */
+.rank {
+  flex: none;
+  align-self: flex-start;
+  min-width: 0.75rem;
+  color: var(--ink-soft);
+  font-weight: 600;
+  line-height: 2.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 优先页：调顺序的上下箭头。 */
+.moves {
+  flex: none;
+  align-self: flex-start;
+  display: flex;
+}
+
+.move {
+  width: 1.75rem;
+  height: 2.35rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.move:hover:enabled {
+  background: var(--line);
+  color: var(--ink);
+}
+
+.move:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
 /* 有鼠标的电脑上，平时藏起来，指到这一行才出现；手机上一直显示。 */
 @media (hover: hover) {
-  .more {
+  .more,
+  .moves {
     opacity: 0;
   }
 
   .item:hover .more,
-  .item:focus-within .more {
+  .item:focus-within .more,
+  .item:hover .moves,
+  .item:focus-within .moves {
     opacity: 1;
   }
 }
@@ -209,8 +273,19 @@
   text-align: left;
 }
 
-.menuItem:hover {
+.menuItem:hover:enabled {
   background: var(--field);
+}
+
+.menuItem:disabled {
+  color: var(--ink-soft);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.hint {
+  margin-left: 0.5rem;
+  font-size: 0.8125rem;
 }
 
 .danger {

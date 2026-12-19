@@ -1,8 +1,21 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { failureMessage, signOut } from "@/lib/auth";
-import { backlogView, doneAtLabel, listView, localDate, type Age, type BacklogRow, type Diff, type ListRow } from "@/lib/todoCore";
+import {
+  backlogView,
+  doneAtLabel,
+  leftPriority,
+  listView,
+  localDate,
+  MAX_PRIORITY,
+  priorityView,
+  type Age,
+  type BacklogRow,
+  type Diff,
+  type ListRow,
+  type PriorityRow,
+} from "@/lib/todoCore";
 import page from "./Page.module.css";
 import styles from "./List.module.css";
 import { useTodos } from "./useTodos";
@@ -34,8 +47,16 @@ function AgeLabel({ age }: { age: Age }) {
   );
 }
 
+interface MenuItem {
+  label: string;
+  onSelect: () => void;
+  /** 灰掉时右边显示的原因。 */
+  disabledHint?: string;
+  danger?: boolean;
+}
+
 /** 每条右边的「⋯」菜单。 */
-function ItemMenu({ onRemove }: { onRemove: () => void }) {
+function ItemMenu({ items }: { items: MenuItem[] }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -68,17 +89,22 @@ function ItemMenu({ onRemove }: { onRemove: () => void }) {
       </button>
       {open && (
         <div className={styles.menu} role="menu">
-          <button
-            className={`${styles.menuItem} ${styles.danger}`}
-            role="menuitem"
-            autoFocus
-            onClick={() => {
-              setOpen(false);
-              onRemove();
-            }}
-          >
-            删除
-          </button>
+          {items.map((item, index) => (
+            <button
+              key={item.label}
+              className={`${styles.menuItem} ${item.danger ? styles.danger : ""}`}
+              role="menuitem"
+              disabled={Boolean(item.disabledHint)}
+              autoFocus={index === items.findIndex((first) => !first.disabledHint)}
+              onClick={() => {
+                setOpen(false);
+                item.onSelect();
+              }}
+            >
+              {item.label}
+              {item.disabledHint && <span className={styles.hint}>{item.disabledHint}</span>}
+            </button>
+          ))}
         </div>
       )}
     </div>
@@ -89,12 +115,18 @@ function TodoItem({
   row,
   onEdit,
   onComplete,
-  onRemove,
+  menu,
+  rank,
+  moves,
 }: {
   row: ListRow;
   onEdit: (id: string, text: string) => void;
   onComplete: (id: string) => void;
-  onRemove: (id: string) => void;
+  menu: MenuItem[];
+  /** 优先页上的编号。 */
+  rank?: number;
+  /** 优先页上的上下箭头。 */
+  moves?: ReactNode;
 }) {
   // null 表示没在改；在改的时候不让别的设备推来的内容打断输入。
   const [draft, setDraft] = useState<string | null>(null);
@@ -122,6 +154,7 @@ function TodoItem({
 
   return (
     <li className={styles.item}>
+      {rank !== undefined && <span className={styles.rank}>{rank}</span>}
       <label className={styles.check}>
         <input type="checkbox" checked={false} aria-label={`勾掉「${row.todo.text}」`} onChange={() => onComplete(row.todo.id)} />
       </label>
@@ -136,7 +169,8 @@ function TodoItem({
         onKeyDown={onKeyDown}
       />
       <AgeLabel age={row.age} />
-      <ItemMenu onRemove={() => onRemove(row.todo.id)} />
+      {moves}
+      <ItemMenu items={menu} />
     </li>
   );
 }
@@ -165,6 +199,25 @@ function NewTodo({ onAdd }: { onAdd: (text: string) => Promise<boolean> }) {
         onKeyDown={onKeyDown}
       />
     </li>
+  );
+}
+
+/** 优先页上调顺序的上下箭头。 */
+function Moves({ row, last, onMove }: { row: PriorityRow; last: boolean; onMove: (type: "moveUp" | "moveDown", id: string) => void }) {
+  return (
+    <span className={styles.moves}>
+      <button
+        className={styles.move}
+        aria-label={`上移「${row.todo.text}」`}
+        disabled={row.rank === 1}
+        onClick={() => onMove("moveUp", row.todo.id)}
+      >
+        ↑
+      </button>
+      <button className={styles.move} aria-label={`下移「${row.todo.text}」`} disabled={last} onClick={() => onMove("moveDown", row.todo.id)}>
+        ↓
+      </button>
+    </span>
   );
 }
 
@@ -198,23 +251,34 @@ function BacklogList({ rows, today, onRestore }: { rows: BacklogRow[]; today: st
 }
 
 /** 勾掉或删除后，屏幕下方弹几秒「撤销」。 */
-const UNDO_MS = 5000;
+const TOAST_MS = 5000;
 
-interface Undoable {
+interface Toast {
   message: string;
-  changes: Diff;
+  /** 有就显示「撤销」，点了把这次改动撤掉。 */
+  changes?: Diff;
 }
 
-function UndoToast({ undoable, onUndo }: { undoable: Undoable; onUndo: () => void }) {
+function ToastBar({ toast, onUndo }: { toast: Toast; onUndo: () => void }) {
   return (
     <div className={styles.toast} role="status">
-      <span className={styles.toastText}>{undoable.message}</span>
-      <button className={styles.undo} onClick={onUndo}>
-        撤销
-      </button>
+      <span className={styles.toastText}>{toast.message}</span>
+      {toast.changes && (
+        <button className={styles.undo} onClick={onUndo}>
+          撤销
+        </button>
+      )}
     </div>
   );
 }
+
+const VIEWS = [
+  ["priority", "优先"],
+  ["list", "清单"],
+  ["backlog", "Backlog"],
+] as const;
+
+type View = (typeof VIEWS)[number][0];
 
 /** 本地日期；页面一直开着过了午夜，天数也跟着变。 */
 function useToday(): string {
@@ -229,17 +293,17 @@ function useToday(): string {
 export function Home({ email }: { email: string }) {
   const { todos, disconnected, error, run, undo } = useTodos();
   const [signOutError, setSignOutError] = useState("");
-  // 三页顶部切换在「优先页」那张做，这里先用一个简单入口。
-  const [view, setView] = useState<"list" | "backlog">("list");
-  const [undoable, setUndoable] = useState<Undoable | null>(null);
+  // 打开随心默认是优先页。
+  const [view, setView] = useState<View>("priority");
+  const [toast, setToast] = useState<Toast | null>(null);
   const today = useToday();
 
-  // 每弹一次新的就重新计时；只跟着 undoable 变，别的重绘不打断计时。
+  // 每弹一次新的就重新计时；只跟着 toast 变，别的重绘不打断计时。
   useEffect(() => {
-    if (!undoable) return;
-    const timer = setTimeout(() => setUndoable(null), UNDO_MS);
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), TOAST_MS);
     return () => clearTimeout(timer);
-  }, [undoable]);
+  }, [toast]);
 
   async function leave() {
     try {
@@ -252,7 +316,7 @@ export function Home({ email }: { email: string }) {
   /** 存上了才弹「撤销」，免得撤销比原来的操作先写进数据库。 */
   async function runUndoable(message: string, saving: Promise<Diff | null>) {
     const saved = await saving;
-    if (saved) setUndoable({ message, changes: saved });
+    if (saved) setToast({ message, changes: saved });
   }
 
   function textOf(id: string): string {
@@ -267,10 +331,25 @@ export function Home({ email }: { email: string }) {
     void runUndoable(`已删除「${textOf(id)}」`, run({ type: "remove", id }));
   }
 
-  function undoLast() {
-    if (!undoable) return;
-    setUndoable(null);
-    void undo(undoable.changes);
+  async function undoLast() {
+    const changes = toast?.changes;
+    if (!changes) return;
+    setToast(null);
+    const saved = await undo(changes);
+    if (!saved) return;
+    // 撤销前优先页又放满了，撤回来的那条会去清单，不说一声会以为没撤成。
+    const returning = new Set(leftPriority(changes).map((todo) => todo.id));
+    const bumped = [...saved.added, ...saved.updated.map(({ after }) => after)].find(
+      (todo) => returning.has(todo.id) && todo.place === "list",
+    );
+    if (bumped) setToast({ message: `优先已经放满了，「${bumped.text}」放回了清单。` });
+  }
+
+  const priorityRows = todos ? priorityView(todos, today) : [];
+  const priorityFull = priorityRows.length >= MAX_PRIORITY;
+
+  function removeItem(id: string): MenuItem {
+    return { label: "删除", danger: true, onSelect: () => remove(id) };
   }
 
   return (
@@ -291,28 +370,57 @@ export function Home({ email }: { email: string }) {
       </div>
       <main className={styles.page}>
         <header className={styles.header}>
-          <h1 className={styles.title}>{view === "list" ? "清单" : "Backlog"}</h1>
-          <button className={page.link} onClick={() => setView(view === "list" ? "backlog" : "list")}>
-            {view === "list" ? "Backlog" : "回到清单"}
-          </button>
+          <nav className={styles.tabs} aria-label="切换页面">
+            {VIEWS.map(([key, label]) => (
+              <button key={key} className={styles.tab} aria-current={view === key ? "page" : undefined} onClick={() => setView(key)}>
+                {label}
+              </button>
+            ))}
+          </nav>
         </header>
-        {todos &&
-          (view === "list" ? (
+        {todos && view === "priority" && (
+          priorityRows.length ? (
             <ul className={styles.list}>
-              {listView(todos, today).map((row) => (
+              {priorityRows.map((row) => (
                 <TodoItem
                   key={row.todo.id}
                   row={row}
+                  rank={row.rank}
                   onEdit={(id, text) => void run({ type: "editText", id, text })}
                   onComplete={complete}
-                  onRemove={remove}
+                  moves={<Moves row={row} last={row.rank === priorityRows.length} onMove={(type, id) => void run({ type, id })} />}
+                  menu={[{ label: "放回清单", onSelect: () => void run({ type: "unprioritize", id: row.todo.id }) }, removeItem(row.todo.id)]}
                 />
               ))}
-              <NewTodo onAdd={async (text) => Boolean(await run({ type: "add", id: crypto.randomUUID(), text }))} />
             </ul>
           ) : (
-            <BacklogList rows={backlogView(todos)} today={today} onRestore={(id) => void run({ type: "restore", id })} />
-          ))}
+            <p className={styles.empty}>在清单里点条目右边的「⋯」，选「设为优先」，最多 {MAX_PRIORITY} 条。</p>
+          )
+        )}
+        {todos && view === "list" && (
+          <ul className={styles.list}>
+            {listView(todos, today).map((row) => (
+              <TodoItem
+                key={row.todo.id}
+                row={row}
+                onEdit={(id, text) => void run({ type: "editText", id, text })}
+                onComplete={complete}
+                menu={[
+                  {
+                    label: "设为优先",
+                    disabledHint: priorityFull ? `已满 ${MAX_PRIORITY} 条` : undefined,
+                    onSelect: () => void run({ type: "prioritize", id: row.todo.id }),
+                  },
+                  removeItem(row.todo.id),
+                ]}
+              />
+            ))}
+            <NewTodo onAdd={async (text) => Boolean(await run({ type: "add", id: crypto.randomUUID(), text }))} />
+          </ul>
+        )}
+        {todos && view === "backlog" && (
+          <BacklogList rows={backlogView(todos)} today={today} onRestore={(id) => void run({ type: "restore", id })} />
+        )}
         <footer className={styles.footer}>
           <span>{email}</span>
           <button className={page.link} onClick={leave}>
@@ -325,7 +433,7 @@ export function Home({ email }: { email: string }) {
           )}
         </footer>
       </main>
-      {undoable && <UndoToast undoable={undoable} onUndo={undoLast} />}
+      {toast && <ToastBar toast={toast} onUndo={() => void undoLast()} />}
     </>
   );
 }

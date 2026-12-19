@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apply, applyChange, diff, localDate, revert, TodoError, type Diff, type Operation, type Todo } from "@/lib/todoCore";
+import { apply, applyChange, diff, localDate, TodoError, undo as undoChanges, type Diff, type Operation, type Todo } from "@/lib/todoCore";
 import { fetchTodos, saveChanges, StoreError, watchTodos } from "@/lib/todoStore";
 
 function messageOf(error: unknown): string {
@@ -90,7 +90,7 @@ export function useTodos() {
         setError("");
         return changes;
       } catch (failure) {
-        replace(revert(latest.current, changes));
+        replace(undoChanges(latest.current, changes));
         setError(messageOf(failure));
         return null;
       }
@@ -104,7 +104,7 @@ export function useTodos() {
   );
 
   /** 撤销一次已经存上的操作。 */
-  const undo = useCallback((changes: Diff) => commit((todos) => revert(todos, changes)), [commit]);
+  const undo = useCallback((changes: Diff) => commit((todos) => undoChanges(todos, changes)), [commit]);
 
   return { todos, disconnected: !online || !connected, error, run, undo };
 }
