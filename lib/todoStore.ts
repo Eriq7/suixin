@@ -1,5 +1,5 @@
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
-import { supabase } from "./supabase";
+import { isOffline, supabase } from "./supabase";
 import { changedFields, type Diff, type Place, type Todo, type TodoChange } from "./todoCore";
 
 /** 条目表在数据库里的样子。user_id 由数据库按登录账号自动填，前端不碰。 */
@@ -51,9 +51,9 @@ function toRow(todo: Todo): TodoRow {
 /** message 是可以直接给用户看的中文。 */
 export class StoreError extends Error {}
 
-// supabase-js 出错不抛异常，而是放在返回值里。断网时 Chrome 报 Failed to fetch，Safari 报 Load failed。
+// supabase-js 出错不抛异常，而是放在返回值里。
 function toStoreError(error: { message: string; code?: string }, action: "load" | "save"): StoreError {
-  const offline = /Failed to fetch|Load failed|NetworkError/i.test(error.message);
+  const offline = isOffline(error);
   if (action === "load")
     return new StoreError(offline ? "没连上，清单可能不是最新的。" : `清单没拉下来，过一会儿再试。（${error.code ?? "?"}）`);
   return new StoreError(offline ? "没连上，刚才的改动没存上。" : `没存上，再试一次。（${error.code ?? "?"}）`);

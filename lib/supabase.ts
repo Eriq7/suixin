@@ -9,3 +9,8 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   // 注册和重设密码都用验证码，不用邮件链接，所以不从网址里读登录信息。
   auth: { detectSessionInUrl: false },
 });
+
+/** 读写数据库的报错是不是因为断网。Chrome 报 Failed to fetch，Safari 报 Load failed，Firefox 报 NetworkError。 */
+export function isOffline(error: { message: string }): boolean {
+  return /Failed to fetch|Load failed|NetworkError/i.test(error.message);
+}

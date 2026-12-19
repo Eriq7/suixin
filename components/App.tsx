@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { forgetThisDevice } from "@/lib/aiKey";
+import { forgetUnlockedKey } from "@/lib/aiKey";
 import { loadSession, watchSession, type StoredSession } from "@/lib/auth";
 import { AuthForm } from "./AuthForm";
 import { Home } from "./Home";
@@ -25,7 +25,7 @@ export function App() {
     void refresh();
     return watchSession((next) => {
       // 退出了就把这台设备上解开的 AI key 清掉，下一个用这个浏览器的人拿不到。
-      if (next.status === "signedOut") forgetThisDevice();
+      if (next.status === "signedOut") forgetUnlockedKey();
       setState((current) => (next.status === "signedOut" || current.status === "offline" ? next : current));
     });
   }, [refresh]);
