@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { providerName, type KeyStatus } from "@/lib/aiKey";
-import type { Translation } from "@/lib/aiTranslate";
+import type { PendingChange, Translation } from "@/lib/aiTranslate";
 import { failureMessage, signOut } from "@/lib/auth";
 import {
   backlogView,
@@ -363,6 +363,33 @@ function AiBar({
   );
 }
 
+/** AI 要改、勾、删、设优先时先弹的卡片：列出要做的改动，点确认才执行，点取消什么都不改。 */
+interface Confirming {
+  reply: string;
+  pending: PendingChange[];
+}
+
+function ConfirmCard({ confirming, onConfirm, onCancel }: { confirming: Confirming; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div className={styles.confirm} role="group" aria-label="确认 AI 要做的改动">
+      <p className={styles.confirmReply}>{confirming.reply}</p>
+      <ul className={styles.confirmList}>
+        {confirming.pending.map(({ summary }, index) => (
+          <li key={index}>{summary}</li>
+        ))}
+      </ul>
+      <div className={styles.confirmActions}>
+        <button className={styles.confirmCancel} onClick={onCancel}>
+          取消
+        </button>
+        <button className={styles.confirmOk} onClick={onConfirm}>
+          确认
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** 屏幕下方的提示弹几秒：勾掉或删除后的「撤销」，以及撤销没回到优先页时的说明。 */
 const TOAST_MS = 5000;
 
@@ -411,6 +438,7 @@ export function Home({ userId, email }: { userId: string; email: string }) {
   // 打开随心默认是优先页。
   const [view, setView] = useState<View>("priority");
   const [toast, setToast] = useState<Toast | null>(null);
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
   const today = useToday();
 
   // 每弹一次新的就重新计时；只跟着 toast 变，别的重绘不打断计时。
@@ -435,13 +463,32 @@ export function Home({ userId, email }: { userId: string; email: string }) {
     return Boolean(saved);
   }
 
-  /** AI 新增直接生效，屏幕下方显示 AI 的说明，能撤销。没有要做的操作时只显示说明。 */
-  async function addFromAi({ reply, operations }: Translation): Promise<boolean> {
-    if (!operations.length) {
-      setToast({ message: reply });
-      return true;
+  /**
+   * AI 新增直接生效，能撤销；其他操作弹确认卡片。没有要做的操作时只显示 AI 的说明。
+   * 新的一句话会换掉还没确认的卡片。
+   */
+  async function fromAi({ reply, adds, pending }: Translation): Promise<boolean> {
+    setConfirming(null);
+    if (!pending.length) {
+      if (!adds.length) {
+        setToast({ message: reply });
+        return true;
+      }
+      return runUndoable(reply, runAll(adds));
     }
-    return runUndoable(reply, runAll(operations));
+    // AI 的说明留给卡片，这里只说加了什么。新增没存上就整句都不做，留着这句话再发一次。
+    if (adds.length && !(await runUndoable(`已新增${adds.map((add) => `「${add.text}」`).join("、")}`, runAll(adds)))) return false;
+    setConfirming({ reply, pending });
+    return true;
+  }
+
+  function confirmAi() {
+    if (!confirming) return;
+    setConfirming(null);
+    // 完成时间记确认的这一刻，不是 AI 回话的时候。
+    const doneAt = new Date().toISOString();
+    const operations = confirming.pending.map(({ operation }) => (operation.type === "complete" ? { ...operation, doneAt } : operation));
+    void runUndoable(`改好了：${confirming.pending.map(({ summary }) => summary).join("；")}`, runAll(operations));
   }
 
   function textOf(id: string): string {
@@ -582,10 +629,11 @@ export function Home({ userId, email }: { userId: string; email: string }) {
       {/* 底部固定的一栏：提示叠在 AI 输入框上面。 */}
       <div className={styles.dock}>
         {toast && <ToastBar toast={toast} onUndo={() => void undoLast()} />}
+        {confirming && <ConfirmCard confirming={confirming} onConfirm={confirmAi} onCancel={() => setConfirming(null)} />}
         <AiBar
           status={aiKey.status}
           todos={todos}
-          onTranslated={addFromAi}
+          onTranslated={fromAi}
           onOpenSettings={view === "settings" ? undefined : () => setView("settings")}
         />
       </div>

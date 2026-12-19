@@ -422,6 +422,65 @@
   font-weight: 600;
 }
 
+/* AI 要改动时的确认卡片：跟 AI 输入框一样宽，叠在它上面。 */
+.confirm {
+  width: 100%;
+  max-width: calc(42rem - 2.5rem);
+  padding: 0.75rem 0.875rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.confirmReply {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+/* 改动多了在卡片里滚动，不把输入框顶出屏幕。 */
+.confirmList {
+  max-height: 12rem;
+  margin: 0.375rem 0 0;
+  padding-left: 1.25rem;
+  overflow-y: auto;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.confirmActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.confirmCancel,
+.confirmOk {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: 6px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.confirmCancel {
+  background: none;
+  color: var(--ink-soft);
+}
+
+.confirmCancel:hover {
+  color: var(--ink);
+}
+
+.confirmOk {
+  background: var(--ink);
+  color: var(--paper);
+}
+
 /* AI 输入框：跟清单一样宽，浮在内容上面。 */
 .aiBar {
   width: 100%;

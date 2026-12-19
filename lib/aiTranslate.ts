@@ -8,12 +8,24 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { APICallError, generateText, NoObjectGeneratedError, Output, RetryError, type LanguageModel } from "ai";
 import { z } from "zod";
 import type { Provider } from "./aiKey";
-import { listView, localDate, priorityView, type Operation, type Todo } from "./todoCore";
+import { apply, listView, localDate, MAX_PRIORITY, priorityView, TodoError, type Operation, type Todo } from "./todoCore";
 
-/** 约定 AI 必须按这个格式回：一句说明，加一组操作。 */
+/**
+ * 约定 AI 必须按这个格式回：一句说明，加一组操作。不在这几种里的操作，整句都不执行。
+ * 用 union 不用 discriminatedUnion：后者转成 JSON Schema 是 oneOf，OpenAI 的结构化输出不认。
+ */
 const translationSchema = z.object({
   reply: z.string(),
-  operations: z.array(z.object({ type: z.literal("add"), text: z.string() })),
+  operations: z.array(
+    z.union([
+      z.object({ type: z.literal("add"), text: z.string() }),
+      z.object({ type: z.literal("editText"), id: z.string(), text: z.string() }),
+      z.object({ type: z.literal("complete"), id: z.string() }),
+      z.object({ type: z.literal("remove"), id: z.string() }),
+      z.object({ type: z.literal("prioritize"), id: z.string() }),
+      z.object({ type: z.literal("unprioritize"), id: z.string() }),
+    ]),
+  ),
 });
 
 /** 用户选的那家 AI，各固定一个便宜模型。浏览器直接调厂商，key 不经过我们的服务器。 */
@@ -29,11 +41,13 @@ export function modelFor(provider: Provider, apiKey: string): LanguageModel {
   }
 }
 
-const SYSTEM = `你是待办清单「随心」里的助手，把用户的一句话翻译成对清单的操作。
-- 现在只能新增条目：每条一个 add 操作，按用户说的先后排。
-- 条目文字简短，照用户的原话，不加编号、日期或多余的字。
-- 用户要的不是新增（比如修改、勾掉、删除、设优先），或者说的跟待办无关：operations 留空，在 reply 里说现在只能新增条目。
-- reply 用中文写一句话，说明加了什么。`;
+const SYSTEM = `你是待办清单「随心」里的助手，把用户的一句话翻译成对清单的操作，按用户说的先后排。
+- 新增：每条一个 add。条目文字简短，照用户的原话，不加编号、日期或多余的字。
+- 修改文字 editText、勾完成 complete、删除 remove：id 只能用下面列出的条目方括号里的 id。
+- 设为优先 prioritize：只能用于清单里的条目；优先最多 ${MAX_PRIORITY} 条，算上已经在优先里的。
+- 取消优先 unprioritize：只能用于优先里的条目，它会放回清单。
+- 用户说的条目对不上下面任何一条，或者说的跟待办无关：operations 留空，在 reply 里说明原因。
+- reply 用中文写一句话，说明要做什么。除了新增，其他操作要用户确认后才执行。`;
 
 /** 给 AI 看的现在的条目：优先和清单，带 id；Backlog 不给。 */
 function describeTodos(todos: Todo[]): string {
@@ -43,6 +57,31 @@ function describeTodos(todos: Todo[]): string {
 }
 
 type AddOperation = Extract<Operation, { type: "add" }>;
+
+/** 要用户确认才执行的操作。 */
+export type ConfirmOperation = Extract<Operation, { type: "editText" | "complete" | "remove" | "prioritize" | "unprioritize" }>;
+
+/** 确认卡片上的一行：要做的操作，和给用户看的说明。 */
+export interface PendingChange {
+  operation: ConfirmOperation;
+  summary: string;
+}
+
+/** 确认卡片上那一行怎么写。用条目原来的文字，不靠 AI 自己的说法。 */
+function summarize(operation: ConfirmOperation, text: string): string {
+  switch (operation.type) {
+    case "editText":
+      return `把「${text}」改成「${operation.text}」`;
+    case "complete":
+      return `勾掉「${text}」`;
+    case "remove":
+      return `删除「${text}」`;
+    case "prioritize":
+      return `把「${text}」设为优先`;
+    case "unprioritize":
+      return `把「${text}」放回清单`;
+  }
+}
 
 /** message 是可以直接给用户看的中文。 */
 export class AiError extends Error {}
@@ -66,7 +105,10 @@ function toAiError(failure: unknown): AiError {
 export interface Translation {
   /** 给用户看的一句话。 */
   reply: string;
-  operations: AddOperation[];
+  /** 新增，直接生效。 */
+  adds: AddOperation[];
+  /** 其他操作，用户点确认才执行。 */
+  pending: PendingChange[];
 }
 
 export async function translate({
@@ -97,11 +139,41 @@ export async function translate({
     if (NoObjectGeneratedError.isInstance(failure)) throw new AiError("AI 的回答不对劲，没有执行，换个说法再试一次。");
     throw toAiError(failure);
   }
-  return {
-    reply: output.reply,
-    operations: output.operations
-      .map((op) => op.text.trim())
-      .filter(Boolean)
-      .map((text) => ({ type: "add", id: crypto.randomUUID(), text })),
-  };
+  const adds: AddOperation[] = [];
+  const pending: PendingChange[] = [];
+  for (const op of output.operations) {
+    if (op.type === "add") {
+      const text = op.text.trim();
+      if (text) adds.push({ type: "add", id: crypto.randomUUID(), text });
+      continue;
+    }
+    // AI 只看得到优先和清单，引用了别的（编出来的 id、Backlog 里的）整句都不执行。
+    const target = todos.find((todo) => todo.id === op.id && todo.place !== "done");
+    if (!target) throw new AiError("AI 说的条目在优先和清单里都找不到，没有执行，换个说法再试一次。");
+    // 完成时间先填现在，用户点确认时再换成确认那一刻。
+    const operation: ConfirmOperation = op.type === "complete" ? { ...op, doneAt: new Date().toISOString() } : op;
+    pending.push({ operation, summary: summarize(operation, target.text) });
+  }
+  checkRules(todos, adds, pending);
+  return { reply: output.reply, adds, pending };
+}
+
+/**
+ * 先在一份副本上照执行的顺序（先新增，再确认的那些）走一遍待办核心，
+ * 不合规则（优先超过 3 条、设优先的那条已经在优先页……）就整句都不执行，免得卡片确认了才报错。
+ */
+function checkRules(todos: Todo[], adds: AddOperation[], pending: PendingChange[]) {
+  const today = localDate(new Date());
+  let current = todos;
+  for (const operation of [...adds, ...pending.map((change) => change.operation)]) {
+    try {
+      current = apply(current, operation, today);
+    } catch (failure) {
+      if (!(failure instanceof TodoError)) throw failure;
+      // 待办核心说的「这一条」，换成条目的文字，用户才知道说的是哪条。
+      const text = todos.find((todo) => todo.id === operation.id)?.text;
+      const reason = failure.message.replace(/。$/, "").replace("这一条", text ? `「${text}」` : "这一条");
+      throw new AiError(`${reason}，没有执行。`);
+    }
+  }
 }

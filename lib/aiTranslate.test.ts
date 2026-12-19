@@ -30,6 +30,21 @@ function failingModel(error: unknown) {
 
 const NO_TODOS: Todo[] = [];
 
+function todo(id: string, text: string, place: Todo["place"], priorityRank: number | null = null): Todo {
+  return {
+    id,
+    text,
+    addedOn: "2026-12-01",
+    position: 1,
+    place,
+    priorityRank: place === "priority" ? (priorityRank ?? 1) : null,
+    doneAt: place === "done" ? "2026-12-10T10:00:00.000Z" : null,
+  };
+}
+
+/** 清单里两条，优先页一条。 */
+const SOME_TODOS: Todo[] = [todo("rent", "交房租", "list"), todo("dentist", "约牙医", "list"), todo("report", "写周报", "priority")];
+
 describe("AI 翻译", () => {
   test("一句话加三条，变成三个新增，附一句说明", async () => {
     const model = fakeModel({
@@ -44,13 +59,13 @@ describe("AI 翻译", () => {
     const result = await translate({ model, sentence: "加三条：买牛奶、交房租、约牙医", todos: NO_TODOS });
 
     expect(result.reply).toBe("加了 3 条：买牛奶、交房租、约牙医。");
-    expect(result.operations.map((op) => [op.type, op.text])).toEqual([
+    expect(result.adds.map((op) => [op.type, op.text])).toEqual([
       ["add", "买牛奶"],
       ["add", "交房租"],
       ["add", "约牙医"],
     ]);
     // 每条新增要有各自的 id，待办核心才能区分。
-    expect(new Set(result.operations.map((op) => op.id)).size).toBe(3);
+    expect(new Set(result.adds.map((op) => op.id)).size).toBe(3);
   });
 
   test("空白的条目不加，前后的空格去掉", async () => {
@@ -64,7 +79,7 @@ describe("AI 翻译", () => {
 
     const result = await translate({ model, sentence: "加一条买牛奶", todos: NO_TODOS });
 
-    expect(result.operations.map((op) => op.text)).toEqual(["买牛奶"]);
+    expect(result.adds.map((op) => op.text)).toEqual(["买牛奶"]);
   });
 
   test("回了允许范围以外的操作，整句拦下来，一条都不执行", async () => {
@@ -110,15 +125,6 @@ describe("AI 翻译", () => {
   });
 
   test("AI 看得到这句话、优先和清单里的条目（带 id），看不到 Backlog", async () => {
-    const todo = (id: string, text: string, place: Todo["place"]): Todo => ({
-      id,
-      text,
-      addedOn: "2026-12-01",
-      position: 1,
-      place,
-      priorityRank: place === "priority" ? 1 : null,
-      doneAt: place === "done" ? "2026-12-10T10:00:00.000Z" : null,
-    });
     const model = fakeModel({ reply: "加了 1 条。", operations: [{ type: "add", text: "约牙医" }] });
 
     await translate({
@@ -134,5 +140,85 @@ describe("AI 翻译", () => {
     expect(sent).toContain("id-priority");
     expect(sent).toContain("写周报");
     expect(sent).not.toContain("买牛奶");
+  });
+  test("修改、勾掉、删除要先确认，新增直接生效", async () => {
+    const model = fakeModel({
+      reply: "加一条买牛奶；交房租改成交 12 月房租，勾掉约牙医，删掉写周报。",
+      operations: [
+        { type: "add", text: "买牛奶" },
+        { type: "editText", id: "rent", text: "交 12 月房租" },
+        { type: "complete", id: "dentist" },
+        { type: "remove", id: "report" },
+      ],
+    });
+
+    const result = await translate({ model, sentence: "……", todos: SOME_TODOS });
+
+    expect(result.adds.map((op) => op.text)).toEqual(["买牛奶"]);
+    expect(result.pending.map(({ operation }) => [operation.type, operation.id])).toEqual([
+      ["editText", "rent"],
+      ["complete", "dentist"],
+      ["remove", "report"],
+    ]);
+    // 确认卡片上列出的改动，用条目原来的文字，不靠 AI 自己的说法。
+    expect(result.pending.map(({ summary }) => summary)).toEqual(["把「交房租」改成「交 12 月房租」", "勾掉「约牙医」", "删除「写周报」"]);
+  });
+  test("设优先、取消优先也要先确认", async () => {
+    const model = fakeModel({
+      reply: "把交房租设为优先，写周报放回清单。",
+      operations: [
+        { type: "prioritize", id: "rent" },
+        { type: "unprioritize", id: "report" },
+      ],
+    });
+
+    const result = await translate({ model, sentence: "……", todos: SOME_TODOS });
+
+    expect(result.adds).toEqual([]);
+    expect(result.pending.map(({ summary }) => summary)).toEqual(["把「交房租」设为优先", "把「写周报」放回清单"]);
+  });
+
+  test("引用了不存在的条目，整句拦下来，说明原因", async () => {
+    const model = fakeModel({
+      reply: "加一条买牛奶，勾掉交水费。",
+      operations: [
+        { type: "add", text: "买牛奶" },
+        { type: "complete", id: "no-such-id" },
+      ],
+    });
+
+    const translating = translate({ model, sentence: "加一条买牛奶，把交水费勾掉", todos: SOME_TODOS });
+
+    await expect(translating).rejects.toThrow(AiError);
+    await expect(translating).rejects.toThrow(/找不到.*没有执行/);
+  });
+
+  test("Backlog 里的条目 AI 看不到，引用了也拦下来", async () => {
+    const model = fakeModel({ reply: "把买牛奶改成买豆奶。", operations: [{ type: "editText", id: "milk", text: "买豆奶" }] });
+
+    const translating = translate({ model, sentence: "把买牛奶改成买豆奶", todos: [...SOME_TODOS, todo("milk", "买牛奶", "done")] });
+
+    await expect(translating).rejects.toThrow(/找不到/);
+  });
+  test("设为优先超过 3 条，整句拦下来，一条都不执行", async () => {
+    const todos = [...SOME_TODOS, todo("gym", "去健身", "list"), todo("tax", "报税", "priority", 2)];
+    const model = fakeModel({
+      reply: "把交房租、约牙医设为优先。",
+      operations: [
+        { type: "prioritize", id: "rent" },
+        { type: "prioritize", id: "dentist" },
+      ],
+    });
+
+    const translating = translate({ model, sentence: "把交房租和约牙医设为优先", todos });
+
+    await expect(translating).rejects.toThrow(AiError);
+    await expect(translating).rejects.toThrow("优先最多放 3 条，没有执行。");
+  });
+
+  test("不合待办规则的操作（比如设优先的那条已经在优先页），整句拦下来，说是哪一条", async () => {
+    const model = fakeModel({ reply: "把写周报设为优先。", operations: [{ type: "prioritize", id: "report" }] });
+
+    await expect(translate({ model, sentence: "把写周报设为优先", todos: SOME_TODOS })).rejects.toThrow(/「写周报」.*没有执行/);
   });
 });
