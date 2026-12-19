@@ -16,10 +16,12 @@
  *     "priority": [{ "text": "…", "addedOn": null }],
  *     "done":     [{ "text": "…", "addedOn": "2026-11-02", "doneAt": "2026-11-07T23:49:00Z" }]
  *   }
+ * doneAt 要带时区（Z 或 +hh:mm），不然按哪个时区算会差一天。
  * 同一条在 list 和 priority 里都有，只导一次，放进优先页、保留它在清单里的先后。done 里允许同样的文字出现多次（同一件事做过几回）。
  *
  * 生成的 SQL 整段一起成功或一起失败。导进来的条目排在账号现有条目的上面（它们比随心里新加的早）。
- * 账号已有优先条目、或者已经有同样文字的条目（比如导过一次），就整段报错，什么都不写。
+ * 账号已有优先条目、或者已经有同样的条目（比如导过一次），就整段报错，什么都不写。
+ * 「同样」对清单和优先是文字一样；对 Backlog 是文字和完成时间都一样，因为同一件事可以做过几回。
  */
 import { readFileSync } from "node:fs";
 
@@ -68,7 +70,9 @@ function clean(entry: Entry, today: string): Entry {
 function cleanDone(entry: DoneEntry, today: string): DoneEntry {
   const { text, addedOn } = clean(entry, today);
   const doneAt = new Date(entry.doneAt);
-  if (Number.isNaN(doneAt.getTime()) || doneAt.getTime() > Date.now()) throw new Error(`「${text}」的完成时间 ${entry.doneAt} 不对。`);
+  const withZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(entry.doneAt);
+  if (!withZone || Number.isNaN(doneAt.getTime()) || doneAt.getTime() > Date.now())
+    throw new Error(`「${text}」的完成时间 ${entry.doneAt} 不对，要带时区的完整时间。`);
   if (addedOn !== null && addedOn > localDate(doneAt)) throw new Error(`「${text}」的加入日期晚于完成时间。`);
   return { text, addedOn, doneAt: doneAt.toISOString() };
 }
@@ -109,12 +113,17 @@ function literal(value: string | number | null): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 
+/** 带类型的常量，比如 '2026-11-03'::date；null 照样是 null。 */
+function typed(value: string | null, type: "date" | "timestamptz"): string {
+  return value === null ? "null" : `${literal(value)}::${type}`;
+}
+
 function buildSql(rows: ImportRow[], email: string): string {
   const n = rows.length;
   const values = rows
     .map(
       (row, index) =>
-        `    (${literal(row.text)}, ${row.addedOn === null ? "null" : `${literal(row.addedOn)}::date`}, ${index}, ${literal(row.place)}, ${literal(row.priorityRank)}, ${row.doneAt === null ? "null" : `${literal(row.doneAt)}::timestamptz`})`,
+        `    (${literal(row.text)}, ${typed(row.addedOn, "date")}, ${index}, ${literal(row.place)}, ${literal(row.priorityRank)}, ${typed(row.doneAt, "timestamptz")})`,
     )
     .join(",\n");
   const importsPriority = rows.some((row) => row.place === "priority");
@@ -135,7 +144,8 @@ ${values};
   ${importsPriority ? "if exists (select 1 from public.todos where user_id = uid and place = 'priority') then\n    raise exception '优先页已经有条目了，先清空优先页再导入';\n  end if;" : "-- 这次不导入优先条目。"}
 
   select string_agg(i.text, '、') into clash
-  from notion_import i join public.todos t on t.user_id = uid and t.text = i.text;
+  from notion_import i join public.todos t on t.user_id = uid and t.text = i.text
+    and (i.place <> 'done' or t.done_at = i.done_at);
   if clash is not null then raise exception '这些条目随心里已经有了（是不是导过一次？）：%', clash; end if;
 
   -- 排在现有条目上面：最后一条导入的紧挨着现在的第一条。
