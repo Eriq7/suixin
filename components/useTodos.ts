@@ -98,13 +98,20 @@ export function useTodos() {
     [replace],
   );
 
-  const run = useCallback(
-    (operation: Operation) => commit((todos) => apply(todos, operation, localDate(new Date()))),
+  /** 几个操作一起做：算一次改动，存不上就都不算，撤销也一次撤完。 */
+  const runAll = useCallback(
+    (operations: Operation[]) =>
+      commit((todos) => {
+        const today = localDate(new Date());
+        return operations.reduce((current, operation) => apply(current, operation, today), todos);
+      }),
     [commit],
   );
+
+  const run = useCallback((operation: Operation) => runAll([operation]), [runAll]);
 
   /** 撤销一次已经存上的操作。 */
   const undo = useCallback((changes: Diff) => commit((todos) => undoChanges(todos, changes)), [commit]);
 
-  return { todos, disconnected: !online || !connected, error, run, undo };
+  return { todos, disconnected: !online || !connected, error, run, runAll, undo };
 }

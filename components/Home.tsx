@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
+import { providerName, type KeyStatus } from "@/lib/aiKey";
+import type { Translation } from "@/lib/aiTranslate";
 import { failureMessage, signOut } from "@/lib/auth";
 import {
   backlogView,
@@ -16,6 +18,7 @@ import {
   type ListRow,
   type Operation,
   type PriorityRow,
+  type Todo,
 } from "@/lib/todoCore";
 import page from "./Page.module.css";
 import styles from "./List.module.css";
@@ -253,6 +256,107 @@ function BacklogList({ rows, today, onRestore }: { rows: BacklogRow[]; today: st
   );
 }
 
+/** AI 的代码压缩后有两百多 KB，第一次用到才下载，不拖慢打开随心。重复调用不会重复下载。 */
+const loadAi = () => import("@/lib/aiTranslate");
+
+/** 每页底部的 AI 输入框：说一句话，AI 翻译成操作。一句话执行一次，不留聊天记录。 */
+function AiBar({
+  status,
+  todos,
+  onTranslated,
+  onOpenSettings,
+}: {
+  /** null 表示还在查这台设备有没有 key。 */
+  status: KeyStatus | null;
+  /** null 表示清单还没拉下来。 */
+  todos: Todo[] | null;
+  /** 把 AI 翻译好的操作交出去执行；存上了返回 true。 */
+  onTranslated: (translation: Translation) => Promise<boolean>;
+  onOpenSettings: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  if (status && status.kind !== "ready") {
+    const why = status.kind === "locked" ? "这台设备还没解开 AI key。" : status.kind === "stale" ? "AI key 要重新填。" : "要用 AI，先填一个 key。";
+    return (
+      <div className={styles.aiBar}>
+        <p className={styles.aiNotice}>
+          {why}
+          <button className={page.link} onClick={onOpenSettings}>
+            去设置
+          </button>
+        </p>
+      </div>
+    );
+  }
+
+  const ready = status?.kind === "ready" && todos !== null;
+
+  async function send() {
+    const sentence = text.trim();
+    if (!sentence || busy || status?.kind !== "ready" || !todos) return;
+    setBusy(true);
+    setError("");
+    try {
+      const ai = await loadAi().catch(() => null);
+      if (!ai) return setError("没连上，再试一次。");
+      try {
+        const translation = await ai.translate({ model: ai.modelFor(status.provider, status.key), sentence, todos });
+        // 没存上就留着这句话，方便再发一次。
+        if (await onTranslated(translation)) setText("");
+      } catch (failure) {
+        setError(failure instanceof ai.AiError ? failure.message : "AI 出错了，再试一次。");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (!isSubmitKey(event)) return;
+    event.preventDefault();
+    void send();
+  }
+
+  return (
+    <div className={styles.aiBar}>
+      {busy && (
+        <p className={styles.aiStatus} role="status">
+          {status?.kind === "ready" && providerName(status.provider)} 正在处理…
+        </p>
+      )}
+      {error && (
+        <p className={`${styles.aiStatus} ${styles.error}`} role="alert">
+          {error}
+        </p>
+      )}
+      <div className={styles.aiField}>
+        <GrowingText
+          className={styles.aiInput}
+          aria-label="跟 AI 说一句"
+          placeholder="跟 AI 说一句，比如：加两条，买牛奶、交房租"
+          enterKeyHint="send"
+          value={text}
+          disabled={!ready}
+          readOnly={busy}
+          // 一点进来就开始下载，打完字时多半已经下好了。
+          onFocus={() => void loadAi().catch(() => {})}
+          onChange={(event) => {
+            setText(event.target.value);
+            setError("");
+          }}
+          onKeyDown={onKeyDown}
+        />
+        <button className={styles.aiSend} aria-label="发送" disabled={!ready || busy || !text.trim()} onClick={() => void send()}>
+          ↑
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** 屏幕下方的提示弹几秒：勾掉或删除后的「撤销」，以及撤销没回到优先页时的说明。 */
 const TOAST_MS = 5000;
 
@@ -295,7 +399,7 @@ function useToday(): string {
 }
 
 export function Home({ userId, email }: { userId: string; email: string }) {
-  const { todos, disconnected, error, run, undo } = useTodos();
+  const { todos, disconnected, error, run, runAll, undo } = useTodos();
   const aiKey = useAiKey(userId);
   const [signOutError, setSignOutError] = useState("");
   // 打开随心默认是优先页。
@@ -322,6 +426,17 @@ export function Home({ userId, email }: { userId: string; email: string }) {
   async function runUndoable(message: string, saving: Promise<Diff | null>) {
     const saved = await saving;
     if (saved) setToast({ message, changes: saved });
+  }
+
+  /** AI 新增直接生效，屏幕下方显示 AI 的说明，能撤销。没有要做的操作时只显示说明。 */
+  async function addFromAi({ reply, operations }: Translation): Promise<boolean> {
+    if (!operations.length) {
+      setToast({ message: reply });
+      return true;
+    }
+    const saved = await runAll(operations);
+    if (saved) setToast({ message: reply, changes: saved });
+    return Boolean(saved);
   }
 
   function textOf(id: string): string {
@@ -459,7 +574,13 @@ export function Home({ userId, email }: { userId: string; email: string }) {
           )}
         </footer>
       </main>
-      {toast && <ToastBar toast={toast} onUndo={() => void undoLast()} />}
+      {/* 底部固定的一栏：提示叠在 AI 输入框上面。设置页不放 AI 输入框。 */}
+      <div className={styles.dock}>
+        {toast && <ToastBar toast={toast} onUndo={() => void undoLast()} />}
+        {view !== "settings" && (
+          <AiBar status={aiKey.status} todos={todos} onTranslated={addFromAi} onOpenSettings={() => setView("settings")} />
+        )}
+      </div>
     </>
   );
 }
