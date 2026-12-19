@@ -53,16 +53,47 @@ function AgeLabel({ age }: { age: Age }) {
   );
 }
 
-interface MenuItem {
-  label: string;
-  onSelect: () => void;
-  /** 灰掉时右边显示的原因。 */
-  disabledHint?: string;
-  danger?: boolean;
+function StarIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <path
+        d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z"
+        fill={filled ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }
 
-/** 每条右边的「⋯」菜单。 */
-function ItemMenu({ items }: { items: MenuItem[] }) {
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3" />
+    </svg>
+  );
+}
+
+/**
+ * 清单上是空心星，点了设为优先；优先页上是实心星，点了放回清单。
+ * 优先满了，清单上的星变淡；照样能点，点了会提示最多几条。
+ */
+function PriorityStar({ text, prioritized, full = false, onClick }: { text: string; prioritized: boolean; full?: boolean; onClick: () => void }) {
+  return (
+    <button
+      className={`${styles.icon} ${full ? styles.dim : ""}`}
+      aria-label={prioritized ? `放回清单「${text}」` : `设为优先「${text}」`}
+      title={prioritized ? "放回清单" : full ? `优先最多 ${MAX_PRIORITY} 条` : "设为优先"}
+      onClick={onClick}
+    >
+      <StarIcon filled={prioritized} />
+    </button>
+  );
+}
+
+/** 删除先弹一个小框问「确定删除吗？」，确认了才删。 */
+function DeleteButton({ text, onDelete }: { text: string; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -85,32 +116,31 @@ function ItemMenu({ items }: { items: MenuItem[] }) {
   return (
     <div className={styles.menuAnchor} ref={ref}>
       <button
-        className={styles.more}
-        aria-label="更多操作"
-        aria-haspopup="menu"
+        className={styles.icon}
+        aria-label={`删除「${text}」`}
+        title="删除"
+        aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((now) => !now)}
       >
-        ⋯
+        <TrashIcon />
       </button>
       {open && (
-        <div className={styles.menu} role="menu">
-          {items.map((item, index) => (
-            <button
-              key={item.label}
-              className={`${styles.menuItem} ${item.danger ? styles.danger : ""}`}
-              role="menuitem"
-              disabled={Boolean(item.disabledHint)}
-              autoFocus={index === items.findIndex((first) => !first.disabledHint)}
-              onClick={() => {
-                setOpen(false);
-                item.onSelect();
-              }}
-            >
-              {item.label}
-              {item.disabledHint && <span className={styles.hint}>{item.disabledHint}</span>}
-            </button>
-          ))}
+        <div className={styles.menu} role="dialog" aria-label="确定删除吗？">
+          <p className={styles.menuTitle}>确定删除吗？</p>
+          <button
+            className={`${styles.menuItem} ${styles.danger}`}
+            autoFocus
+            onClick={() => {
+              setOpen(false);
+              onDelete();
+            }}
+          >
+            删除
+          </button>
+          <button className={styles.menuItem} onClick={() => setOpen(false)}>
+            取消
+          </button>
         </div>
       )}
     </div>
@@ -121,16 +151,17 @@ function TodoItem({
   row,
   onEdit,
   onComplete,
-  menu,
   moves,
+  actions,
 }: {
   /** 优先页上的带编号。 */
   row: ListRow | PriorityRow;
   onEdit: (id: string, text: string) => void;
   onComplete: (id: string) => void;
-  menu: MenuItem[];
   /** 优先页上的上下箭头。 */
   moves?: ReactNode;
+  /** 右边的星和删除。 */
+  actions: ReactNode;
 }) {
   // null 表示没在改；在改的时候不让别的设备推来的内容打断输入。
   const [draft, setDraft] = useState<string | null>(null);
@@ -174,7 +205,7 @@ function TodoItem({
       />
       <AgeLabel age={row.age} />
       {moves}
-      <ItemMenu items={menu} />
+      <span className={styles.actions}>{actions}</span>
     </li>
   );
 }
@@ -516,8 +547,19 @@ export function Home({ userId, email }: { userId: string; email: string }) {
     void run({ type: "editText", id, text });
   }
 
-  function deleteMenuItem(id: string): MenuItem {
-    return { label: "删除", danger: true, onSelect: () => remove(id) };
+  function actionsFor(todo: Todo) {
+    const prioritized = todo.place === "priority";
+    return (
+      <>
+        <PriorityStar
+          text={todo.text}
+          prioritized={prioritized}
+          full={!prioritized && priorityFull}
+          onClick={() => void run({ type: prioritized ? "unprioritize" : "prioritize", id: todo.id })}
+        />
+        <DeleteButton text={todo.text} onDelete={() => remove(todo.id)} />
+      </>
+    );
   }
 
   return (
@@ -567,12 +609,12 @@ export function Home({ userId, email }: { userId: string; email: string }) {
                   onEdit={edit}
                   onComplete={complete}
                   moves={<Moves row={row} count={priorityRows.length} onMove={(type, id) => void run({ type, id })} />}
-                  menu={[{ label: "放回清单", onSelect: () => void run({ type: "unprioritize", id: row.todo.id }) }, deleteMenuItem(row.todo.id)]}
+                  actions={actionsFor(row.todo)}
                 />
               ))}
             </ul>
           ) : (
-            <p className={styles.empty}>在清单里点条目右边的「⋯」，选「设为优先」，最多 {MAX_PRIORITY} 条。</p>
+            <p className={styles.empty}>在清单里点条目右边的 ☆，最多 {MAX_PRIORITY} 条。</p>
           )
         )}
         {todos && view === "list" && (
@@ -583,14 +625,7 @@ export function Home({ userId, email }: { userId: string; email: string }) {
                 row={row}
                 onEdit={edit}
                 onComplete={complete}
-                menu={[
-                  {
-                    label: "设为优先",
-                    disabledHint: priorityFull ? `已满 ${MAX_PRIORITY} 条` : undefined,
-                    onSelect: () => void run({ type: "prioritize", id: row.todo.id }),
-                  },
-                  deleteMenuItem(row.todo.id),
-                ]}
+                actions={actionsFor(row.todo)}
               />
             ))}
             <NewTodo onAdd={async (text) => Boolean(await run({ type: "add", id: crypto.randomUUID(), text }))} />
