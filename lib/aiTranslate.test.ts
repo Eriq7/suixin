@@ -66,6 +66,8 @@ describe("AI 翻译", () => {
     ]);
     // 每条新增要有各自的 id，待办核心才能区分。
     expect(new Set(result.adds.map((op) => op.id)).size).toBe(3);
+    // 只有新增，直接生效，不用确认。
+    expect(result.pending).toEqual([]);
   });
 
   test("空白的条目不加，前后的空格去掉", async () => {
@@ -141,11 +143,10 @@ describe("AI 翻译", () => {
     expect(sent).toContain("写周报");
     expect(sent).not.toContain("买牛奶");
   });
-  test("修改、勾掉、删除要先确认，新增直接生效", async () => {
+  test("修改、勾掉、删除要先确认，列出的改动用条目原来的文字", async () => {
     const model = fakeModel({
-      reply: "加一条买牛奶；交房租改成交 12 月房租，勾掉约牙医，删掉写周报。",
+      reply: "交房租改成交 12 月房租，勾掉约牙医，删掉写周报。",
       operations: [
-        { type: "add", text: "买牛奶" },
         { type: "editText", id: "rent", text: "交 12 月房租" },
         { type: "complete", id: "dentist" },
         { type: "remove", id: "report" },
@@ -154,7 +155,7 @@ describe("AI 翻译", () => {
 
     const result = await translate({ model, sentence: "……", todos: SOME_TODOS });
 
-    expect(result.adds.map((op) => op.text)).toEqual(["买牛奶"]);
+    expect(result.adds).toEqual([]);
     expect(result.pending.map(({ operation }) => [operation.type, operation.id])).toEqual([
       ["editText", "rent"],
       ["complete", "dentist"],
@@ -163,6 +164,22 @@ describe("AI 翻译", () => {
     // 确认卡片上列出的改动，用条目原来的文字，不靠 AI 自己的说法。
     expect(result.pending.map(({ summary }) => summary)).toEqual(["把「交房租」改成「交 12 月房租」", "勾掉「约牙医」", "删除「写周报」"]);
   });
+
+  test("一句话里夹了新增和别的操作，新增也一起等确认，点取消就什么都不变", async () => {
+    const model = fakeModel({
+      reply: "加一条买牛奶，勾掉约牙医。",
+      operations: [
+        { type: "add", text: "买牛奶" },
+        { type: "complete", id: "dentist" },
+      ],
+    });
+
+    const result = await translate({ model, sentence: "加一条买牛奶，把约牙医勾掉", todos: SOME_TODOS });
+
+    expect(result.adds).toEqual([]);
+    expect(result.pending.map(({ summary }) => summary)).toEqual(["新增「买牛奶」", "勾掉「约牙医」"]);
+  });
+
   test("设优先、取消优先也要先确认", async () => {
     const model = fakeModel({
       reply: "把交房租设为优先，写周报放回清单。",

@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { providerName, type KeyStatus } from "@/lib/aiKey";
-import type { PendingChange, Translation } from "@/lib/aiTranslate";
+import type { Translation } from "@/lib/aiTranslate";
 import { failureMessage, signOut } from "@/lib/auth";
 import {
   backlogView,
@@ -364,10 +364,7 @@ function AiBar({
 }
 
 /** AI 要改、勾、删、设优先时先弹的卡片：列出要做的改动，点确认才执行，点取消什么都不改。 */
-interface Confirming {
-  reply: string;
-  pending: PendingChange[];
-}
+type Confirming = Pick<Translation, "reply" | "pending">;
 
 function ConfirmCard({ confirming, onConfirm, onCancel }: { confirming: Confirming; onConfirm: () => void; onCancel: () => void }) {
   return (
@@ -464,22 +461,17 @@ export function Home({ userId, email }: { userId: string; email: string }) {
   }
 
   /**
-   * AI 新增直接生效，能撤销；其他操作弹确认卡片。没有要做的操作时只显示 AI 的说明。
+   * 整句只有新增：直接生效，能撤销。夹了别的操作：弹确认卡片。没有要做的操作时只显示 AI 的说明。
    * 新的一句话会换掉还没确认的卡片。
    */
-  async function fromAi({ reply, adds, pending }: Translation): Promise<boolean> {
-    setConfirming(null);
-    if (!pending.length) {
-      if (!adds.length) {
-        setToast({ message: reply });
-        return true;
-      }
-      return runUndoable(reply, runAll(adds));
+  async function applyTranslation({ reply, adds, pending }: Translation): Promise<boolean> {
+    setConfirming(pending.length ? { reply, pending } : null);
+    if (pending.length) return true;
+    if (!adds.length) {
+      setToast({ message: reply });
+      return true;
     }
-    // AI 的说明留给卡片，这里只说加了什么。新增没存上就整句都不做，留着这句话再发一次。
-    if (adds.length && !(await runUndoable(`已新增${adds.map((add) => `「${add.text}」`).join("、")}`, runAll(adds)))) return false;
-    setConfirming({ reply, pending });
-    return true;
+    return runUndoable(reply, runAll(adds));
   }
 
   function confirmAi() {
@@ -633,7 +625,7 @@ export function Home({ userId, email }: { userId: string; email: string }) {
         <AiBar
           status={aiKey.status}
           todos={todos}
-          onTranslated={fromAi}
+          onTranslated={applyTranslation}
           onOpenSettings={view === "settings" ? undefined : () => setView("settings")}
         />
       </div>

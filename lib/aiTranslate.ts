@@ -47,7 +47,7 @@ const SYSTEM = `你是待办清单「随心」里的助手，把用户的一句�
 - 设为优先 prioritize：只能用于清单里的条目；优先最多 ${MAX_PRIORITY} 条，算上已经在优先里的。
 - 取消优先 unprioritize：只能用于优先里的条目，它会放回清单。
 - 用户说的条目对不上下面任何一条，或者说的跟待办无关：operations 留空，在 reply 里说明原因。
-- reply 用中文写一句话，说明要做什么。除了新增，其他操作要用户确认后才执行。`;
+- reply 用中文写一句话，说明要做什么。只有新增时直接执行；有别的操作时，整句要用户确认后才执行。`;
 
 /** 给 AI 看的现在的条目：优先和清单，带 id；Backlog 不给。 */
 function describeTodos(todos: Todo[]): string {
@@ -58,18 +58,20 @@ function describeTodos(todos: Todo[]): string {
 
 type AddOperation = Extract<Operation, { type: "add" }>;
 
-/** 要用户确认才执行的操作。 */
-export type ConfirmOperation = Extract<Operation, { type: "editText" | "complete" | "remove" | "prioritize" | "unprioritize" }>;
+/** AI 能做的操作。 */
+export type AiOperation = Extract<Operation, { type: "add" | "editText" | "complete" | "remove" | "prioritize" | "unprioritize" }>;
 
 /** 确认卡片上的一行：要做的操作，和给用户看的说明。 */
 export interface PendingChange {
-  operation: ConfirmOperation;
+  operation: AiOperation;
   summary: string;
 }
 
-/** 确认卡片上那一行怎么写。用条目原来的文字，不靠 AI 自己的说法。 */
-function summarize(operation: ConfirmOperation, text: string): string {
+/** 确认卡片上那一行怎么写。text 是条目原来的文字，不靠 AI 自己的说法。 */
+function summarize(operation: AiOperation, text: string): string {
   switch (operation.type) {
+    case "add":
+      return `新增「${operation.text}」`;
     case "editText":
       return `把「${text}」改成「${operation.text}」`;
     case "complete":
@@ -105,9 +107,9 @@ function toAiError(failure: unknown): AiError {
 export interface Translation {
   /** 给用户看的一句话。 */
   reply: string;
-  /** 新增，直接生效。 */
+  /** 整句只有新增时放这里，直接生效。 */
   adds: AddOperation[];
-  /** 其他操作，用户点确认才执行。 */
+  /** 夹了新增以外的操作时，整句（连同新增）都放这里，用户点确认才执行，点取消什么都不变。 */
   pending: PendingChange[];
 }
 
@@ -139,33 +141,35 @@ export async function translate({
     if (NoObjectGeneratedError.isInstance(failure)) throw new AiError("AI 的回答不对劲，没有执行，换个说法再试一次。");
     throw toAiError(failure);
   }
-  const adds: AddOperation[] = [];
-  const pending: PendingChange[] = [];
+  const changes: PendingChange[] = [];
   for (const op of output.operations) {
     if (op.type === "add") {
       const text = op.text.trim();
-      if (text) adds.push({ type: "add", id: crypto.randomUUID(), text });
+      if (text) changes.push({ operation: { type: "add", id: crypto.randomUUID(), text }, summary: `新增「${text}」` });
       continue;
     }
     // AI 只看得到优先和清单，引用了别的（编出来的 id、Backlog 里的）整句都不执行。
     const target = todos.find((todo) => todo.id === op.id && todo.place !== "done");
     if (!target) throw new AiError("AI 说的条目在优先和清单里都找不到，没有执行，换个说法再试一次。");
     // 完成时间先填现在，用户点确认时再换成确认那一刻。
-    const operation: ConfirmOperation = op.type === "complete" ? { ...op, doneAt: new Date().toISOString() } : op;
-    pending.push({ operation, summary: summarize(operation, target.text) });
+    const operation: AiOperation = op.type === "complete" ? { ...op, doneAt: new Date().toISOString() } : op;
+    changes.push({ operation, summary: summarize(operation, target.text) });
   }
-  checkRules(todos, adds, pending);
-  return { reply: output.reply, adds, pending };
+  const operations = changes.map((change) => change.operation);
+  checkRules(todos, operations);
+  const adds = operations.filter((operation): operation is AddOperation => operation.type === "add");
+  return adds.length === operations.length ? { reply: output.reply, adds, pending: [] } : { reply: output.reply, adds: [], pending: changes };
 }
 
 /**
- * 先在一份副本上照执行的顺序（先新增，再确认的那些）走一遍待办核心，
- * 不合规则（优先超过 3 条、设优先的那条已经在优先页……）就整句都不执行，免得卡片确认了才报错。
+ * 先在一份副本上照执行的顺序走一遍待办核心，不合规则（优先超过 3 条、设优先的那条已经在优先页……）
+ * 就整句都不执行，免得卡片确认了才报错。
  */
-function checkRules(todos: Todo[], adds: AddOperation[], pending: PendingChange[]) {
+function checkRules(todos: Todo[], operations: AiOperation[]) {
   const today = localDate(new Date());
   let current = todos;
-  for (const operation of [...adds, ...pending.map((change) => change.operation)]) {
+  // 一条条走，出错时才知道是哪一条。
+  for (const operation of operations) {
     try {
       current = apply(current, operation, today);
     } catch (failure) {
