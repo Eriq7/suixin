@@ -3,10 +3,11 @@
  * 不是产品功能，网页里没有入口。条目数据是个人内容，不进仓库（仓库是公开的）。
  *
  * 用法：
- *   node scripts/notion-import.mts <数据.json> <账号邮箱> > import.sql
- *   supabase db query --linked -f import.sql
+ *   node scripts/notion-import.mts <数据.json> <账号邮箱> > /tmp/notion-import.sql
+ *   supabase db query --linked -f /tmp/notion-import.sql
+ * 数据和生成的 SQL 都放在仓库外面，免得误提交进公开仓库。
  *
- * 数据格式（list 按 Notion「每日随心目标」原来的顺序，priority 是「动态优先事项」，按先后成为优先 1～3）：
+ * 只放 Notion 上没勾掉的条目。数据格式（list 按 Notion「每日随心目标」原来的顺序，priority 是「动态优先事项」，按先后成为优先 1～3）：
  *   {
  *     "list":     [{ "text": "知道日期的", "addedOn": "2026-11-03" }, { "text": "不知道日期的", "addedOn": null }],
  *     "priority": [{ "text": "…", "addedOn": null }]
@@ -17,7 +18,6 @@
  * 账号已有优先条目、或者已经有同样文字的条目（比如导过一次），就整段报错，什么都不写。
  */
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 /** 跟 lib/todoCore.ts 的 MAX_PRIORITY 一样。不直接 import：node 直接跑 TypeScript 时，import 要写全扩展名，类型检查又不认。 */
 const MAX_PRIORITY = 3;
@@ -33,7 +33,7 @@ interface ImportData {
   priority: Entry[];
 }
 
-interface Row {
+interface ImportRow {
   text: string;
   addedOn: string | null;
   place: "list" | "priority";
@@ -55,16 +55,18 @@ function clean(entry: Entry, today: string): Entry {
 }
 
 /** 按清单里的先后排好要写入的条目。 */
-function importRows(data: ImportData, today: string): Row[] {
+function buildRows(data: ImportData, today: string): ImportRow[] {
   const list = data.list.map((entry) => clean(entry, today));
   const priority = data.priority.map((entry) => clean(entry, today));
   if (priority.length > MAX_PRIORITY) throw new Error(`优先最多 ${MAX_PRIORITY} 条，这里有 ${priority.length} 条。`);
 
-  const rows: Row[] = list.map((entry) => ({ ...entry, place: "list", priorityRank: null }));
-  const seen = new Set<string>();
-  for (const row of rows) {
-    if (seen.has(row.text)) throw new Error(`「${row.text}」在清单里出现了两次。`);
-    seen.add(row.text);
+  const rows: ImportRow[] = list.map((entry) => ({ ...entry, place: "list", priorityRank: null }));
+  for (const [name, entries] of [["清单", list], ["优先", priority]] as const) {
+    const seen = new Set<string>();
+    for (const { text } of entries) {
+      if (seen.has(text)) throw new Error(`「${text}」在${name}里出现了两次。`);
+      seen.add(text);
+    }
   }
   priority.forEach((entry, index) => {
     const inList = rows.find((row) => row.text === entry.text);
@@ -87,7 +89,7 @@ function literal(value: string | number | null): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 
-function importSql(rows: Row[], email: string): string {
+function buildSql(rows: ImportRow[], email: string): string {
   const n = rows.length;
   const values = rows
     .map(
@@ -97,7 +99,7 @@ function importSql(rows: Row[], email: string): string {
     .join(",\n");
   const importsPriority = rows.some((row) => row.place === "priority");
   return `-- Notion 一次性导入（Eriq7/suixin#9），共 ${n} 条。整段一起成功或一起失败。
-do $$
+do $notion_import$
 declare
   uid uuid;
   base integer;
@@ -123,7 +125,7 @@ ${values};
   from notion_import;
 
   raise notice '导入了 % 条', ${n};
-end $$;
+end $notion_import$;
 `;
 }
 
@@ -133,12 +135,10 @@ function today(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [dataPath, email] = process.argv.slice(2);
-  if (!dataPath || !email) {
-    console.error("用法：node scripts/notion-import.mts <数据.json> <账号邮箱> > import.sql");
-    process.exit(1);
-  }
-  const data = JSON.parse(readFileSync(dataPath, "utf8")) as ImportData;
-  process.stdout.write(importSql(importRows({ list: data.list ?? [], priority: data.priority ?? [] }, today()), email));
+const [dataPath, email] = process.argv.slice(2);
+if (!dataPath || !email) {
+  console.error("用法：node scripts/notion-import.mts <数据.json> <账号邮箱> > /tmp/notion-import.sql");
+  process.exit(1);
 }
+const data = JSON.parse(readFileSync(dataPath, "utf8")) as ImportData;
+process.stdout.write(buildSql(buildRows({ list: data.list ?? [], priority: data.priority ?? [] }, today()), email));
