@@ -203,7 +203,7 @@
   background: var(--line);
 }
 
-.menuAnchor {
+.popoverAnchor {
   position: relative;
   flex: none;
   align-self: flex-start;
@@ -217,6 +217,7 @@
   margin-right: -0.375rem;
 }
 
+/* 每条右边的小按钮：星、删除，以及优先页的上下箭头。 */
 .icon {
   display: flex;
   align-items: center;
@@ -228,12 +229,19 @@
   border-radius: 4px;
   background: none;
   color: var(--ink-soft);
+  font-size: 1rem;
+  line-height: 1;
 }
 
-.icon:hover,
+.icon:hover:enabled,
 .icon[aria-expanded="true"] {
   background: var(--line);
   color: var(--ink);
+}
+
+.icon:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 /* 优先满了，清单上的星变淡。 */
@@ -259,28 +267,6 @@
   display: flex;
 }
 
-.move {
-  width: 1.75rem;
-  height: 2.35rem;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: var(--ink-soft);
-  font-size: 1rem;
-  line-height: 1;
-}
-
-.move:hover:enabled {
-  background: var(--line);
-  color: var(--ink);
-}
-
-.move:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
-
 /* 有鼠标的电脑上，平时藏起来，指到这一行才出现；手机上一直显示。 */
 @media (hover: hover) {
   .actions,
@@ -291,12 +277,14 @@
   .item:hover .actions,
   .item:focus-within .actions,
   .item:hover .moves,
-  .item:focus-within .moves {
+  .item:focus-within .moves,
+  /* 删除确认框开着时一直显示，不然鼠标移开后框看不见却还能点。 */
+  .actions:has([aria-expanded="true"]) {
     opacity: 1;
   }
 }
 
-.menu {
+.popover {
   position: absolute;
   top: 100%;
   right: -0.375rem;
@@ -309,7 +297,7 @@
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
 }
 
-.menuItem {
+.popoverItem {
   display: block;
   width: 100%;
   min-height: 2.5rem;
@@ -321,17 +309,11 @@
   text-align: left;
 }
 
-.menuItem:hover:enabled {
+.popoverItem:hover {
   background: var(--field);
 }
 
-.menuItem:disabled {
-  color: var(--ink-soft);
-  opacity: 0.6;
-  cursor: default;
-}
-
-.menuTitle {
+.popoverTitle {
   margin: 0;
   padding: 0.5rem 0.75rem 0.25rem;
   color: var(--ink-soft);

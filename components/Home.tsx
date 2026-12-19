@@ -96,6 +96,13 @@ function PriorityStar({ text, prioritized, full = false, onClick }: { text: stri
 function DeleteButton({ text, onDelete }: { text: string; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+
+  /** 按取消或 Esc 关掉时，焦点回到删除按钮，这一行的按钮不会突然藏起来。 */
+  function cancel() {
+    setOpen(false);
+    button.current?.focus();
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -103,7 +110,7 @@ function DeleteButton({ text, onDelete }: { text: string; onDelete: () => void }
       if (!ref.current?.contains(event.target as Node)) setOpen(false);
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") cancel();
     };
     document.addEventListener("pointerdown", clickAway);
     document.addEventListener("keydown", escape);
@@ -114,8 +121,9 @@ function DeleteButton({ text, onDelete }: { text: string; onDelete: () => void }
   }, [open]);
 
   return (
-    <div className={styles.menuAnchor} ref={ref}>
+    <div className={styles.popoverAnchor} ref={ref}>
       <button
+        ref={button}
         className={styles.icon}
         aria-label={`删除「${text}」`}
         title="删除"
@@ -126,11 +134,10 @@ function DeleteButton({ text, onDelete }: { text: string; onDelete: () => void }
         <TrashIcon />
       </button>
       {open && (
-        <div className={styles.menu} role="dialog" aria-label="确定删除吗？">
-          <p className={styles.menuTitle}>确定删除吗？</p>
+        <div className={styles.popover} role="dialog" aria-label="确定删除吗？">
+          <p className={styles.popoverTitle}>确定删除吗？</p>
           <button
-            className={`${styles.menuItem} ${styles.danger}`}
-            autoFocus
+            className={`${styles.popoverItem} ${styles.danger}`}
             onClick={() => {
               setOpen(false);
               onDelete();
@@ -138,7 +145,8 @@ function DeleteButton({ text, onDelete }: { text: string; onDelete: () => void }
           >
             删除
           </button>
-          <button className={styles.menuItem} onClick={() => setOpen(false)}>
+          {/* 默认选中取消，连按两下回车不会直接删掉。 */}
+          <button className={styles.popoverItem} autoFocus onClick={cancel}>
             取消
           </button>
         </div>
@@ -244,14 +252,14 @@ function Moves({ row, count, onMove }: { row: PriorityRow; count: number; onMove
   return (
     <span className={styles.moves}>
       <button
-        className={styles.move}
+        className={styles.icon}
         aria-label={`上移「${row.todo.text}」`}
         disabled={row.rank === 1}
         onClick={() => onMove("moveUp", row.todo.id)}
       >
         ↑
       </button>
-      <button className={styles.move} aria-label={`下移「${row.todo.text}」`} disabled={row.rank === count} onClick={() => onMove("moveDown", row.todo.id)}>
+      <button className={styles.icon} aria-label={`下移「${row.todo.text}」`} disabled={row.rank === count} onClick={() => onMove("moveDown", row.todo.id)}>
         ↓
       </button>
     </span>
@@ -555,7 +563,11 @@ export function Home({ userId, email }: { userId: string; email: string }) {
           text={todo.text}
           prioritized={prioritized}
           full={!prioritized && priorityFull}
-          onClick={() => void run({ type: prioritized ? "unprioritize" : "prioritize", id: todo.id })}
+          onClick={() => {
+            // 满了只在底部提示一下，不走报错横条（那条要等下一次改动成功才消失）。
+            if (!prioritized && priorityFull) setToast({ message: `优先最多放 ${MAX_PRIORITY} 条。` });
+            else void run({ type: prioritized ? "unprioritize" : "prioritize", id: todo.id });
+          }}
         />
         <DeleteButton text={todo.text} onDelete={() => remove(todo.id)} />
       </>
