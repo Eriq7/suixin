@@ -5,7 +5,7 @@ import { failureMessage, signOut } from "@/lib/auth";
 import {
   backlogView,
   doneAtLabel,
-  leftPriority,
+  bumpedToList,
   listView,
   localDate,
   MAX_PRIORITY,
@@ -14,6 +14,7 @@ import {
   type BacklogRow,
   type Diff,
   type ListRow,
+  type Operation,
   type PriorityRow,
 } from "@/lib/todoCore";
 import page from "./Page.module.css";
@@ -116,15 +117,13 @@ function TodoItem({
   onEdit,
   onComplete,
   menu,
-  rank,
   moves,
 }: {
-  row: ListRow;
+  /** 优先页上的带编号。 */
+  row: ListRow | PriorityRow;
   onEdit: (id: string, text: string) => void;
   onComplete: (id: string) => void;
   menu: MenuItem[];
-  /** 优先页上的编号。 */
-  rank?: number;
   /** 优先页上的上下箭头。 */
   moves?: ReactNode;
 }) {
@@ -154,7 +153,7 @@ function TodoItem({
 
   return (
     <li className={styles.item}>
-      {rank !== undefined && <span className={styles.rank}>{rank}</span>}
+      {"rank" in row && <span className={styles.rank}>{row.rank}</span>}
       <label className={styles.check}>
         <input type="checkbox" checked={false} aria-label={`勾掉「${row.todo.text}」`} onChange={() => onComplete(row.todo.id)} />
       </label>
@@ -202,8 +201,10 @@ function NewTodo({ onAdd }: { onAdd: (text: string) => Promise<boolean> }) {
   );
 }
 
+type MoveType = Extract<Operation["type"], "moveUp" | "moveDown">;
+
 /** 优先页上调顺序的上下箭头。 */
-function Moves({ row, last, onMove }: { row: PriorityRow; last: boolean; onMove: (type: "moveUp" | "moveDown", id: string) => void }) {
+function Moves({ row, count, onMove }: { row: PriorityRow; count: number; onMove: (type: MoveType, id: string) => void }) {
   return (
     <span className={styles.moves}>
       <button
@@ -214,7 +215,7 @@ function Moves({ row, last, onMove }: { row: PriorityRow; last: boolean; onMove:
       >
         ↑
       </button>
-      <button className={styles.move} aria-label={`下移「${row.todo.text}」`} disabled={last} onClick={() => onMove("moveDown", row.todo.id)}>
+      <button className={styles.move} aria-label={`下移「${row.todo.text}」`} disabled={row.rank === count} onClick={() => onMove("moveDown", row.todo.id)}>
         ↓
       </button>
     </span>
@@ -250,7 +251,7 @@ function BacklogList({ rows, today, onRestore }: { rows: BacklogRow[]; today: st
   );
 }
 
-/** 勾掉或删除后，屏幕下方弹几秒「撤销」。 */
+/** 屏幕下方的提示弹几秒：勾掉或删除后的「撤销」，以及撤销没回到优先页时的说明。 */
 const TOAST_MS = 5000;
 
 interface Toast {
@@ -338,17 +339,18 @@ export function Home({ email }: { email: string }) {
     const saved = await undo(changes);
     if (!saved) return;
     // 撤销前优先页又放满了，撤回来的那条会去清单，不说一声会以为没撤成。
-    const returning = new Set(leftPriority(changes).map((todo) => todo.id));
-    const bumped = [...saved.added, ...saved.updated.map(({ after }) => after)].find(
-      (todo) => returning.has(todo.id) && todo.place === "list",
-    );
+    const [bumped] = bumpedToList(changes, saved);
     if (bumped) setToast({ message: `优先已经放满了，「${bumped.text}」放回了清单。` });
   }
 
   const priorityRows = todos ? priorityView(todos, today) : [];
   const priorityFull = priorityRows.length >= MAX_PRIORITY;
 
-  function removeItem(id: string): MenuItem {
+  function edit(id: string, text: string) {
+    void run({ type: "editText", id, text });
+  }
+
+  function deleteMenuItem(id: string): MenuItem {
     return { label: "删除", danger: true, onSelect: () => remove(id) };
   }
 
@@ -385,11 +387,10 @@ export function Home({ email }: { email: string }) {
                 <TodoItem
                   key={row.todo.id}
                   row={row}
-                  rank={row.rank}
-                  onEdit={(id, text) => void run({ type: "editText", id, text })}
+                  onEdit={edit}
                   onComplete={complete}
-                  moves={<Moves row={row} last={row.rank === priorityRows.length} onMove={(type, id) => void run({ type, id })} />}
-                  menu={[{ label: "放回清单", onSelect: () => void run({ type: "unprioritize", id: row.todo.id }) }, removeItem(row.todo.id)]}
+                  moves={<Moves row={row} count={priorityRows.length} onMove={(type, id) => void run({ type, id })} />}
+                  menu={[{ label: "放回清单", onSelect: () => void run({ type: "unprioritize", id: row.todo.id }) }, deleteMenuItem(row.todo.id)]}
                 />
               ))}
             </ul>
@@ -403,7 +404,7 @@ export function Home({ email }: { email: string }) {
               <TodoItem
                 key={row.todo.id}
                 row={row}
-                onEdit={(id, text) => void run({ type: "editText", id, text })}
+                onEdit={edit}
                 onComplete={complete}
                 menu={[
                   {
@@ -411,7 +412,7 @@ export function Home({ email }: { email: string }) {
                     disabledHint: priorityFull ? `已满 ${MAX_PRIORITY} 条` : undefined,
                     onSelect: () => void run({ type: "prioritize", id: row.todo.id }),
                   },
-                  removeItem(row.todo.id),
+                  deleteMenuItem(row.todo.id),
                 ]}
               />
             ))}

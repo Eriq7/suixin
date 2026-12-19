@@ -42,7 +42,7 @@ export interface ListRow {
   age: Age;
 }
 
-/** 优先页上的一行：清单页那些，再加上第几个（1～3）。 */
+/** 优先页上的一行：清单页那些，再加上排第几。 */
 export interface PriorityRow extends ListRow {
   rank: number;
 }
@@ -94,17 +94,19 @@ function byRank(a: Todo, b: Todo): number {
   return (a.priorityRank ?? 0) - (b.priorityRank ?? 0) || compareIds(a.id, b.id);
 }
 
-/** 优先页的条目，按先后排好的 id。 */
+/** 优先页的条目，按先后排好。 */
+function priorityTodos(todos: Todo[]): Todo[] {
+  return todos.filter((t) => t.place === "priority").sort(byRank);
+}
+
 function priorityIds(todos: Todo[]): string[] {
-  return todos
-    .filter((t) => t.place === "priority")
-    .sort(byRank)
-    .map((t) => t.id);
+  return priorityTodos(todos).map((t) => t.id);
 }
 
 /**
- * 按 order 的先后把优先页重新编号成 1、2、3。
- * 不在 order 里的、排在第 3 条之后的（两台设备同时设优先凑出了第 4 条），放回清单。
+ * 按 order 的先后把优先页重新编号，从 1 开始。
+ * 不在 order 里的（撤销时优先页已满、没插回去的那条）、排在 MAX_PRIORITY 之后的
+ * （两台设备同时设优先凑出了多的一条，下次调顺序时才会发现），放回清单。
  */
 function arrangePriority(todos: Todo[], order: string[]): Todo[] {
   const rankOf = new Map(order.slice(0, MAX_PRIORITY).map((id, index) => [id, index + 1]));
@@ -223,7 +225,7 @@ function revert(todos: Todo[], changes: Diff): Todo[] {
 }
 
 /** 这次操作让哪些条目离开了优先页（勾掉、删除、放回清单），带着离开前的样子，按原来的编号排。 */
-export function leftPriority(changes: Diff): Todo[] {
+function exitedPriority(changes: Diff): Todo[] {
   return [
     ...changes.updated.filter(({ before, after }) => before.place === "priority" && after.place !== "priority").map(({ before }) => before),
     ...changes.removed.filter((todo) => todo.place === "priority"),
@@ -236,11 +238,11 @@ export function leftPriority(changes: Diff): Todo[] {
  * 这期间优先页又放满了，就放回清单。
  * 用在两处：没存上时撤回本地的改动，和用户点「撤销」。
  */
-export function undo(todos: Todo[], changes: Diff): Todo[] {
+export function undoChanges(todos: Todo[], changes: Diff): Todo[] {
   const reverted = revert(todos, changes);
-  const returning = leftPriority(changes).filter((before) => reverted.some((t) => t.id === before.id && t.place === "priority"));
+  const returning = exitedPriority(changes).filter((before) => reverted.some((t) => t.id === before.id && t.place === "priority"));
   const returningIds = new Set(returning.map((t) => t.id));
-  const staying = reverted.filter((t) => t.place === "priority" && !returningIds.has(t.id)).sort(byRank);
+  const staying = priorityTodos(reverted).filter((t) => !returningIds.has(t.id));
   const order = staying.map((t) => t.id);
   // 勾掉、删除、放回清单不给剩下的重新编号，序号中间可能空着，所以按大小比，不按下标插。
   for (const before of returning.slice(0, Math.max(0, MAX_PRIORITY - order.length))) {
@@ -249,6 +251,15 @@ export function undo(todos: Todo[], changes: Diff): Todo[] {
     order.splice(at, 0, before.id);
   }
   return arrangePriority(reverted, order);
+}
+
+/**
+ * 撤销时因为优先页已经满了、没回到优先页而去了清单的条目。
+ * changes 是被撤掉的那次操作，undone 是撤销本身存上后的改动。
+ */
+export function bumpedToList(changes: Diff, undone: Diff): Todo[] {
+  const returning = new Set(exitedPriority(changes).map((t) => t.id));
+  return [...undone.added, ...undone.updated.map(({ after }) => after)].filter((t) => returning.has(t.id) && t.place === "list");
 }
 
 function dayNumber(date: string): number {
@@ -278,10 +289,7 @@ export function listView(todos: Todo[], today: string): ListRow[] {
 
 /** 优先页：按先后编号 1、2、3。 */
 export function priorityView(todos: Todo[], today: string): PriorityRow[] {
-  return todos
-    .filter((t) => t.place === "priority")
-    .sort(byRank)
-    .map((todo, index) => ({ todo, age: ageOf(todo, today), rank: index + 1 }));
+  return priorityTodos(todos).map((todo, index) => ({ todo, age: ageOf(todo, today), rank: index + 1 }));
 }
 
 function daysTaken(todo: Todo): number | null {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apply, applyChange, diff, localDate, TodoError, undo as undoChanges, type Diff, type Operation, type Todo } from "@/lib/todoCore";
+import { apply, applyChange, diff, localDate, TodoError, undoChanges, type Diff, type Operation, type Todo } from "@/lib/todoCore";
 import { fetchTodos, saveChanges, StoreError, watchTodos } from "@/lib/todoStore";
 
 function messageOf(error: unknown): string {
