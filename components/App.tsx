@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { forgetUnlockedKey } from "@/lib/aiKey";
-import { loadSession, watchSession, type StoredSession } from "@/lib/auth";
+import { aiEnabledOf, loadSession, watchSession, type StoredSession } from "@/lib/auth";
 import { AuthForm } from "./AuthForm";
 import { Home } from "./Home";
 import { Offline } from "./Offline";
@@ -40,6 +40,12 @@ export function App() {
       // 所以不跟着登录事件切页面，等表单自己说完成。
       return <AuthForm onSignedIn={refresh} />;
     case "signedIn":
-      return <Home userId={state.session.user.id} email={state.session.user.email ?? ""} />;
+      return (
+        <Home
+          userId={state.session.user.id}
+          email={state.session.user.email ?? ""}
+          initialAiEnabled={aiEnabledOf(state.session.user)}
+        />
+      );
   }
 }

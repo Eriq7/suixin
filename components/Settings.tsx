@@ -6,6 +6,7 @@ import { failureMessage, verifyPassword } from "@/lib/auth";
 import form from "./AuthForm.module.css";
 import page from "./Page.module.css";
 import styles from "./Settings.module.css";
+import type { useAiEnabled } from "./useAiEnabled";
 
 function messageOf(failure: unknown): string {
   return failure instanceof KeyError ? failure.message : failureMessage(failure);
@@ -187,6 +188,7 @@ function UnlockForm({ userId, email, onUnlocked }: { userId: string; email: stri
 export function Settings({
   userId,
   email,
+  ai,
   status,
   error,
   onStatus,
@@ -194,6 +196,7 @@ export function Settings({
 }: {
   userId: string;
   email: string;
+  ai: ReturnType<typeof useAiEnabled>;
   status: KeyStatus | null;
   error: string;
   onStatus: (status: KeyStatus) => void;
@@ -206,17 +209,37 @@ export function Settings({
 
   return (
     <section className={styles.section}>
-      <h2 className={styles.heading}>AI</h2>
-      {error && (
+      <label className={styles.toggle}>
+        <span className={styles.heading}>AI</span>
+        <input
+          className={styles.switch}
+          type="checkbox"
+          role="switch"
+          checked={ai.enabled}
+          disabled={ai.saving}
+          onChange={(event) => void ai.change(event.target.checked)}
+        />
+      </label>
+      {ai.error && (
         <p className={page.error} role="alert">
-          {error}
+          {ai.error}
         </p>
       )}
-      {status && <StatusLine status={status} />}
-      {status?.kind === "locked" ? (
-        <UnlockForm userId={userId} email={email} onUnlocked={onStatus} />
-      ) : (
-        status && <KeyForm userId={userId} email={email} current={status.kind === "none" ? null : status.provider} onSaved={onStatus} />
+      {/* 关掉只是藏起来，存过的 key 还在，再打开直接能用。 */}
+      {ai.enabled && (
+        <>
+          {error && (
+            <p className={page.error} role="alert">
+              {error}
+            </p>
+          )}
+          {status && <StatusLine status={status} />}
+          {status?.kind === "locked" ? (
+            <UnlockForm userId={userId} email={email} onUnlocked={onStatus} />
+          ) : (
+            status && <KeyForm userId={userId} email={email} current={status.kind === "none" ? null : status.provider} onSaved={onStatus} />
+          )}
+        </>
       )}
     </section>
   );

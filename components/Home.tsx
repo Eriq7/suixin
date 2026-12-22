@@ -23,6 +23,7 @@ import {
 import page from "./Page.module.css";
 import styles from "./List.module.css";
 import { Settings } from "./Settings";
+import { useAiEnabled } from "./useAiEnabled";
 import { useAiKey } from "./useAiKey";
 import { useTodos } from "./useTodos";
 
@@ -301,7 +302,7 @@ function BacklogList({ rows, today, onRestore }: { rows: BacklogRow[]; today: st
 /** AI 的代码压缩后有两百多 KB，第一次用到才下载，不拖慢打开随心。重复调用不会重复下载。 */
 const loadAi = () => import("@/lib/aiTranslate");
 
-/** 每页底部的 AI 输入框：说一句话，AI 翻译成操作。一句话执行一次，不留聊天记录。 */
+/** 每页底部的 AI 输入框，设置里关掉 AI 就不显示：说一句话，AI 翻译成操作。一句话执行一次，不留聊天记录。 */
 function AiBar({
   status,
   todos,
@@ -384,7 +385,7 @@ function AiBar({
         <GrowingText
           className={styles.aiInput}
           aria-label="跟 AI 说一句"
-          placeholder="跟 AI 说一句，比如：加两条，买牛奶、交房租"
+          placeholder="Ask AI to edit todos"
           enterKeyHint="send"
           value={text}
           disabled={!ready}
@@ -470,9 +471,10 @@ function useToday(): string {
   return today;
 }
 
-export function Home({ userId, email }: { userId: string; email: string }) {
+export function Home({ userId, email, initialAiEnabled }: { userId: string; email: string; initialAiEnabled: boolean }) {
   const { todos, disconnected, error, run, runAll, undo } = useTodos();
   const aiKey = useAiKey(userId);
+  const ai = useAiEnabled(initialAiEnabled);
   const [signOutError, setSignOutError] = useState("");
   // 打开随心默认是优先页。
   const [view, setView] = useState<View>("priority");
@@ -603,7 +605,7 @@ export function Home({ userId, email }: { userId: string; email: string }) {
             设置
           </button>
         </header>
-        {aiKey.status?.kind === "stale" && view !== "settings" && (
+        {ai.enabled && aiKey.status?.kind === "stale" && view !== "settings" && (
           <p className={styles.keyNotice} role="alert">
             密码重设过，之前存的 AI key 解不开了。
             <button className={page.link} onClick={() => setView("settings")}>
@@ -650,6 +652,7 @@ export function Home({ userId, email }: { userId: string; email: string }) {
           <Settings
             userId={userId}
             email={email}
+            ai={ai}
             status={aiKey.status}
             error={aiKey.error}
             onStatus={aiKey.setStatus}
@@ -671,13 +674,15 @@ export function Home({ userId, email }: { userId: string; email: string }) {
       {/* 底部固定的一栏：提示叠在 AI 输入框上面。 */}
       <div className={styles.dock}>
         {toast && <ToastBar toast={toast} onUndo={() => void undoLast()} />}
-        {confirming && <ConfirmCard confirming={confirming} onConfirm={confirmAi} onCancel={() => setConfirming(null)} />}
-        <AiBar
-          status={aiKey.status}
-          todos={todos}
-          onTranslated={applyTranslation}
-          onOpenSettings={view === "settings" ? undefined : () => setView("settings")}
-        />
+        {ai.enabled && confirming && <ConfirmCard confirming={confirming} onConfirm={confirmAi} onCancel={() => setConfirming(null)} />}
+        {ai.enabled && (
+          <AiBar
+            status={aiKey.status}
+            todos={todos}
+            onTranslated={applyTranslation}
+            onOpenSettings={view === "settings" ? undefined : () => setView("settings")}
+          />
+        )}
       </div>
     </>
   );

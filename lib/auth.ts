@@ -1,4 +1,4 @@
-import { isAuthError, isAuthRetryableFetchError, type Session } from "@supabase/supabase-js";
+import { isAuthError, isAuthRetryableFetchError, type Session, type User } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 
 // 这三个数跟 supabase/config.toml 里的 minimum_password_length、otp_length、max_frequency 是同一套，要改一起改。
@@ -113,6 +113,22 @@ export async function setPassword(password: string): Promise<void> {
 export async function currentUserId(): Promise<string | null> {
   const { data } = await supabase.auth.getSession();
   return data.session?.user.id ?? null;
+}
+
+/** AI 开关存在账号的 user_metadata 里，换设备也认；没设过算开着。 */
+export function aiEnabledOf(user: User): boolean {
+  return user.user_metadata.ai_enabled !== false;
+}
+
+/** 云端现在的开关，别的设备可能刚拨过。没查到返回 null。 */
+export async function loadAiEnabled(): Promise<boolean | null> {
+  const { data } = await supabase.auth.getUser();
+  return data.user ? aiEnabledOf(data.user) : null;
+}
+
+export async function saveAiEnabled(enabled: boolean): Promise<void> {
+  const { error } = await supabase.auth.updateUser({ data: { ai_enabled: enabled } });
+  if (error) throw toFailure(error);
 }
 
 /** 核对已登录账号的密码：用这个密码重新登录一次，不对就抛出。 */
